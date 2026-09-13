@@ -12,4 +12,7 @@ back_dockerhub_password: ""
 back_db_port: 3306
 back_db_name: "cafeteria"
 back_db_user: "developer"
-back_db_password: "sptech@2026"
+# Nunca deixe a senha real aqui hardcoded (isso ja vazou pro git antes).
+# Exporte BACK_DB_PASSWORD no ambiente de quem roda o ansible-playbook, ou
+# passe via "-e back_db_password=..." / group_vars com Ansible Vault.
+back_db_password: "{{ lookup('env', 'BACK_DB_PASSWORD') | default('', true) }}"

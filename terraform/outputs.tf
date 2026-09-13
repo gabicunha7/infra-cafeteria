@@ -59,3 +59,25 @@ output "s3_bucket_arns" {
   description = "ARNs dos 3 buckets criados"
   value       = { for k, b in aws_s3_bucket.data : k => b.arn }
 }
+
+# Glue
+output "glue_database_name" {
+  description = "Nome do banco de dados do Glue Data Catalog"
+  value       = aws_glue_catalog_database.cafeteria.name
+}
+
+output "glue_crawler_names" {
+  description = "Nomes dos crawlers do Glue (um por bucket: raw, trusted, client)"
+  value       = { for k, c in aws_glue_crawler.data_lake : k => c.name }
+}
+
+# Athena
+output "athena_workgroup_name" {
+  description = "Nome do workgroup do Athena"
+  value       = aws_athena_workgroup.cafeteria.name
+}
+
+output "athena_results_location" {
+  description = "Caminho S3 (bucket client + prefixo) onde o Athena grava o resultado das queries"
+  value       = "s3://${local.athena_results_bucket}/${local.athena_results_prefix}"
+}

@@ -1,0 +1,7 @@
+---
+- name: Provisiona o MySQL da cafeteria (schema + usuario da app)
+  hosts: db
+  become: true
+
+  roles:
+    - db

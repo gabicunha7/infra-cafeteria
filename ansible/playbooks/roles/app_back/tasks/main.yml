@@ -1,4 +1,13 @@
 ---
+- name: Garantir que a senha do banco foi fornecida (nao fica hardcoded no repo)
+  ansible.builtin.assert:
+    that:
+      - back_db_password | length > 0
+    fail_msg: >-
+      back_db_password esta vazio. Exporte a variavel de ambiente
+      BACK_DB_PASSWORD antes de rodar o playbook (export BACK_DB_PASSWORD='...')
+      ou passe -e back_db_password=... na linha de comando.
+
 - name: Login no Docker Hub (apenas se a imagem for privada)
   community.docker.docker_login:
     username: "{{ back_dockerhub_username }}"
@@ -22,8 +31,12 @@
     ports:
       - "{{ back_host_port }}:{{ back_container_port }}"
     env:
-      DB_HOST: "{{ hostvars['db']['ansible_host'] }}"
-      DB_PORT: "{{ back_db_port | string }}"
-      DB_NAME: "{{ back_db_name }}"
-      DB_USER: "{{ back_db_user }}"
-      DB_PASSWORD: "{{ back_db_password }}"
+      # O Spring Boot NAO le DB_HOST/DB_PORT/DB_NAME/DB_USER/DB_PASSWORD - essas
+      # variaveis nao existem na convencao de binding dele, entao o app ignorava
+      # tudo isso e usava o application.properties hardcoded (localhost, senha
+      # errada). As variaveis abaixo SAO reconhecidas pelo Spring Boot
+      # (relaxed binding de "spring.datasource.*") e tem precedencia sobre o
+      # application.properties empacotado na imagem.
+      SPRING_DATASOURCE_URL: "jdbc:mysql://{{ hostvars[groups['db'][0]]['ansible_host'] }}:{{ back_db_port }}/{{ back_db_name }}"
+      SPRING_DATASOURCE_USERNAME: "{{ back_db_user }}"
+      SPRING_DATASOURCE_PASSWORD: "{{ back_db_password }}"

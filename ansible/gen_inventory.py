@@ -23,7 +23,7 @@ def carregar_json_stdin():
     else:
         texto = raw.decode("utf-8")
 
-    texto = texto.lstrip("\ufeff")
+    texto = texto.lstrip("﻿")
 
     return json.loads(texto)
 
@@ -31,7 +31,22 @@ def carregar_json_stdin():
 data = carregar_json_stdin()
 
 
-def val(key):
+def val(key, required=True):
+    """Le um output do terraform. Se 'required' e o output nao existe, aborta
+    com uma mensagem explicando o motivo mais provavel (recurso ainda nao
+    criado / apply incompleto) em vez de estourar um KeyError cru."""
+    if key not in data:
+        if required:
+            sys.exit(
+                f"[gen_inventory] ERRO: output '{key}' nao foi encontrado no "
+                f"'terraform output -json'.\n"
+                f"Isso normalmente significa que o recurso correspondente ainda "
+                f"nao existe no state (apply incompleto, recurso destruido, ou "
+                f"'terraform apply' ainda nao foi rodado depois da ultima mudanca).\n"
+                f"Rode 'terraform apply' em infra-cafeteria/terraform/ e gere o "
+                f"inventario de novo."
+            )
+        return None
     return data[key]["value"]
 
 
@@ -47,6 +62,41 @@ proxy_command = (
     f'ubuntu@{val("front_a_public_ip")}'
 )
 
+# alb_backend_dns e efs_dns_name dependem do ALB interno e do EFS existirem de
+# fato no state. Sao tratados como opcionais aqui (nao derrubam a geracao do
+# inventario inteiro): se estiverem ausentes, avisamos no stderr e deixamos de
+# fora do [all:vars] - assim, se a role app/app_back tentar usa-los antes de
+# terraform apply recriar esses recursos, o Ansible falha com "variavel
+# indefinida" (comportamento correto) em vez de conectar num DNS que nao existe.
+backend_alb_dns = val("alb_backend_dns", required=False)
+efs_dns = val("efs_dns_name", required=False)
+
+extra_vars_lines = []
+if backend_alb_dns:
+    extra_vars_lines.append(f"backend_alb_dns={backend_alb_dns}")
+else:
+    print(
+        "[gen_inventory] AVISO: output 'alb_backend_dns' ausente - o ALB interno "
+        "provavelmente nao existe no state atual. A role app_back vai falhar "
+        "(variavel indefinida) ate o terraform apply recriar o ALB.",
+        file=sys.stderr,
+    )
+
+if efs_dns:
+    extra_vars_lines.append(f"efs_dns={efs_dns}")
+else:
+    print(
+        "[gen_inventory] AVISO: output 'efs_dns_name' ausente - o EFS "
+        "provavelmente nao existe no state atual.",
+        file=sys.stderr,
+    )
+
+extra_vars_block = ("\n".join(extra_vars_lines) + "\n") if extra_vars_lines else ""
+
+# Observacao sobre o grupo/host [db]: o host e chamado "db-a" (nao "db") de
+# propósito, para nao colidir com o nome do grupo "db" - o Ansible aceita grupo
+# e host com o mesmo nome, mas avisa que isso e ambiguo. As roles devem pegar o
+# host via groups['db'][0] em vez de literalmente hostvars['db'].
 out = f"""[front]
 front-a ansible_host={val("front_a_public_ip")}
 front-b ansible_host={val("front_b_public_ip")}
@@ -56,7 +106,7 @@ backend-a ansible_host={val("backend_a_private_ip")}
 backend-b ansible_host={val("backend_b_private_ip")}
 
 [db]
-db ansible_host={val("db_private_ip")}
+db-a ansible_host={val("db_private_ip")}
 
 [private:children]
 backend
@@ -66,10 +116,7 @@ db
 ansible_user=ubuntu
 ansible_ssh_private_key_file={SSH_KEY}
 ansible_ssh_common_args='-o StrictHostKeyChecking=no -o ConnectTimeout=10'
-backend_alb_dns={val("alb_backend_dns")}
-efs_dns={val("efs_dns_name")}
-
-[private:vars]
+{extra_vars_block}[private:vars]
 ansible_ssh_common_args='-o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ProxyCommand="{proxy_command}"'
 """
 

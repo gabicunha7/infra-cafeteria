@@ -1,0 +1,4 @@
+---
+# URL do dump de schema + usuario da aplicacao (repo do backend).
+# So baixamos esse arquivo especifico, nao o repo inteiro.
+db_schema_sql_url: "https://raw.githubusercontent.com/santanalucasrod/PI-Grupo-8-BackEnd/main/kentocafe_banco_v8.sql"

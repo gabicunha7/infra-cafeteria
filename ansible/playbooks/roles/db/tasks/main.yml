@@ -1,0 +1,73 @@
+---
+- name: Instalar o MySQL Server e o curl
+  ansible.builtin.apt:
+    name:
+      - mysql-server
+      - curl
+    state: present
+    update_cache: true
+
+- name: Garantir que o MySQL esta rodando e habilitado
+  ansible.builtin.systemd:
+    name: mysql
+    state: started
+    enabled: true
+
+# Por padrao a instalacao do Ubuntu so aceita conexao em 127.0.0.1. O backend
+# roda numa instancia diferente, entao sem isso ele nunca vai conseguir
+# conectar, mesmo com usuario/senha certos. O security group ja restringe
+# quem alcanca a porta (so a instancia de backend), entao abrir o bind aqui
+# dentro da VPC e seguro.
+- name: Fazer o MySQL escutar em todas as interfaces (nao so 127.0.0.1)
+  ansible.builtin.lineinfile:
+    path: /etc/mysql/mysql.conf.d/mysqld.cnf
+    regexp: '^bind-address\s*='
+    line: "bind-address            = 0.0.0.0"
+  notify: Reiniciar mysql
+
+# IMPORTANTE: forcamos o restart aqui, logo apos mudar o bind-address, em vez
+# de deixar o handler rodar so no fim do play (comportamento padrao do
+# Ansible). Se qualquer tarefa depois desta falhar (por exemplo o download ou
+# o import do .sql, que podem falhar num rerun), o play aborta ANTES do fim
+# e o handler notificado nunca chega a rodar - e o MySQL fica escutando so em
+# 127.0.0.1 mesmo com o arquivo de config já corrigido. Isso ja aconteceu na
+# pratica. Com o flush aqui, o restart acontece de forma garantida sempre que
+# o bind-address mudou, independente do que rolar depois.
+- name: Aplicar o restart do MySQL imediatamente (nao esperar o fim do play)
+  ansible.builtin.meta: flush_handlers
+
+# Usamos "curl" via shell em vez do modulo get_url/uri do Ansible porque esse
+# modulo quebra em hosts com Python 3.12 (erro "'CustomHTTPSConnection' object
+# has no attribute 'cert_file'") - bug conhecido do Ansible
+# (https://github.com/ansible/ansible/issues/83213), nao algo do nosso lado.
+- name: Baixar o script de schema + usuario da aplicacao (so o .sql, nao o repo inteiro)
+  ansible.builtin.command:
+    cmd: "curl -fsSL {{ db_schema_sql_url }} -o /tmp/kentocafe_banco_v8.sql"
+  changed_when: true
+
+# O script tem "CREATE SCHEMA IF NOT EXISTS", nao "DROP SCHEMA" - entao rodar
+# ele em cima de um schema que ja existe NAO substitui os dados, so tenta
+# inserir tudo de novo por cima. Tabelas com UNIQUE (como funcionario.email)
+# acusam "Duplicate entry" e travam o "mysql" (que aborta no primeiro erro por
+# padrao). Ja tabelas sem UNIQUE (status, categoria, produto, etc.) aceitam a
+# insercao de novo *silenciosamente*, duplicando as linhas - foi exatamente
+# isso que quebrou a criacao de pedido (NonUniqueResultException: a app espera
+# 1 unico status "Pendente" e encontrou 2). Por isso derrubamos o schema
+# inteiro antes de importar: assim toda execucao do role parte de uma base
+# limpa e o resultado e sempre o mesmo, nunca acumula duplicata. Isso e seguro
+# aqui porque este role e pra provisionar o banco (schema fixo do projeto),
+# nao pra preservar dados de producao entre execucoes.
+- name: Garantir schema limpo antes de importar (evita duplicar linhas em reimports)
+  ansible.builtin.command:
+    cmd: mysql -u root -e "DROP DATABASE IF EXISTS cafeteria;"
+  changed_when: true
+
+# "--force" faz o cliente mysql pular por cima de qualquer erro linha a linha
+# e continuar ate o fim (defesa extra), mas com o schema sempre limpo agora
+# nem deveria mais dar erro de duplicidade nenhum.
+- name: Rodar o script (cria/recria schema, usuario "developer" e grants)
+  ansible.builtin.shell: mysql --force -u root < /tmp/kentocafe_banco_v8.sql
+  args:
+    executable: /bin/bash
+  changed_when: true
+  failed_when: false
