@@ -20,6 +20,16 @@ output "front_b_public_ip" {
   value       = aws_instance.front_b.public_ip
 }
 
+output "front_a_private_ip" {
+  description = "IP privado (dentro da VPC) da instancia front-a - usado como advertise/remote addr do Docker Swarm"
+  value       = aws_instance.front_a.private_ip
+}
+
+output "front_b_private_ip" {
+  description = "IP privado (dentro da VPC) da instancia front-b - usado como advertise/remote addr do Docker Swarm"
+  value       = aws_instance.front_b.private_ip
+}
+
 #  Instâncias de Backend 
 output "backend_a_private_ip" {
   description = "IP privado da instancia backend-a"
@@ -35,6 +45,11 @@ output "backend_b_private_ip" {
 output "db_private_ip" {
   description = "IP privado da instancia de banco de dados"
   value       = aws_instance.db.private_ip
+}
+
+output "db_data_volume_id" {
+  description = "ID do volume EBS de dados do MySQL - use este ID para reanexar o volume a uma instancia nova caso a instancia 'db' seja perdida"
+  value       = aws_ebs_volume.db_data.id
 }
 
 

@@ -1,0 +1,53 @@
+---
+# Faz o deploy do stack (front + back) inteiro de uma vez via
+# "docker stack deploy". O swarm (montado pela role "swarm") e' quem decide
+# em qual instancia cada réplica roda, respeitando os placement constraints
+# do template - por isso o Ansible so' roda isto UMA vez, no manager
+# bootstrap (ver playbooks/stack.yml: hosts: front[0]), em vez de subir
+# container por container em cada instancia.
+
+- name: Garantir que a senha do banco foi fornecida (nao fica hardcoded no repo)
+  ansible.builtin.assert:
+    that:
+      - back_db_password | length > 0
+    fail_msg: >-
+      back_db_password esta vazio. Exporte a variavel de ambiente
+      BACK_DB_PASSWORD antes de rodar o playbook (export BACK_DB_PASSWORD='...')
+      ou passe -e back_db_password=... na linha de comando.
+
+- name: Login no Docker Hub para a imagem do frontend (apenas se for privada)
+  community.docker.docker_login:
+    username: "{{ front_dockerhub_username }}"
+    password: "{{ front_dockerhub_password }}"
+  when: front_dockerhub_login | bool
+
+# OBS: docker.io so guarda uma credencial ativa por vez. Se front e back
+# estiverem em contas privadas DIFERENTES no mesmo registry, faca o deploy
+# em duas rodadas (uma logada como cada usuario) ou migre para registries
+# separados / um token com acesso aos dois repositorios.
+- name: Login no Docker Hub para a imagem do backend (apenas se for privada)
+  community.docker.docker_login:
+    username: "{{ back_dockerhub_username }}"
+    password: "{{ back_dockerhub_password }}"
+  when: back_dockerhub_login | bool
+
+- name: Criar diretorio remoto para o stack file
+  ansible.builtin.file:
+    path: "{{ stack_remote_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Gerar o docker-stack.yml a partir do template
+  ansible.builtin.template:
+    src: docker-stack.yml.j2
+    dest: "{{ stack_remote_dir }}/docker-stack.yml"
+    mode: "0644"
+
+- name: Deploy do stack no swarm (front = 4 réplicas / 2 por instância, back = 4 réplicas / 2 por instância)
+  community.docker.docker_stack:
+    state: present
+    name: "{{ stack_name }}"
+    compose:
+      - "{{ stack_remote_dir }}/docker-stack.yml"
+    with_registry_auth: true
+    resolve_image: always

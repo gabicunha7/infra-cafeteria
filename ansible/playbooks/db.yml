@@ -1,7 +1,8 @@
 ---
-- name: Provisiona o MySQL da cafeteria (schema + usuario da app)
+- name: Provisiona o MySQL da cafeteria (schema + usuario da app + CloudWatch Agent)
   hosts: db
   become: true
 
   roles:
     - db
+    - cw_agent

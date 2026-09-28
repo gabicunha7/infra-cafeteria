@@ -3,7 +3,7 @@ resource "aws_instance" "front_a" {
   ami                         = var.ami_id
   instance_type               = var.front_instance_type
   subnet_id                   = aws_subnet.public_front_a.id
-  vpc_security_group_ids      = [aws_security_group.front.id]
+  vpc_security_group_ids      = [aws_security_group.front.id, aws_security_group.swarm.id]
   key_name                    = var.key_name
   associate_public_ip_address = true
 
@@ -19,7 +19,7 @@ resource "aws_instance" "front_b" {
   ami                         = var.ami_id
   instance_type               = var.front_instance_type
   subnet_id                   = aws_subnet.public_front_b.id
-  vpc_security_group_ids      = [aws_security_group.front.id]
+  vpc_security_group_ids      = [aws_security_group.front.id, aws_security_group.swarm.id]
   key_name                    = var.key_name
   associate_public_ip_address = true
 
@@ -36,7 +36,7 @@ resource "aws_instance" "backend_a" {
   ami                    = var.ami_id
   instance_type          = var.backend_instance_type
   subnet_id              = aws_subnet.private_backend_a.id
-  vpc_security_group_ids = [aws_security_group.backend.id]
+  vpc_security_group_ids = [aws_security_group.backend.id, aws_security_group.swarm.id]
   key_name               = var.key_name
 
   root_block_device {
@@ -51,7 +51,7 @@ resource "aws_instance" "backend_b" {
   ami                    = var.ami_id
   instance_type          = var.backend_instance_type
   subnet_id              = aws_subnet.private_backend_b.id
-  vpc_security_group_ids = [aws_security_group.backend.id]
+  vpc_security_group_ids = [aws_security_group.backend.id, aws_security_group.swarm.id]
   key_name               = var.key_name
 
   root_block_device {
@@ -69,13 +69,13 @@ resource "aws_instance" "db" {
   subnet_id              = aws_subnet.private_db.id
   vpc_security_group_ids = [aws_security_group.db.id]
   key_name               = var.key_name
+  iam_instance_profile   = data.aws_iam_instance_profile.lab.name
 
   user_data = <<-EOF
     #!/bin/bash
     exec > /var/log/userdata.log 2>&1
     set -x
     apt update -y
-    sudo apt install mysql-server -y
   EOF
 
   root_block_device {
@@ -84,6 +84,24 @@ resource "aws_instance" "db" {
   }
 
   tags = { Name = "${var.project_name}-db" }
+}
+resource "aws_ebs_volume" "db_data" {
+  availability_zone = var.availability_zones[0]
+  size               = var.db_data_volume_size
+  type               = "gp3"
+
+  tags = { Name = "${var.project_name}-db-data" }
+
+  lifecycle {
+    # previnir que apague o ebs do banco apagando td
+    # prevent_destroy = true
+  }
+}
+
+resource "aws_volume_attachment" "db_data" {
+  device_name = var.db_data_device_name
+  volume_id   = aws_ebs_volume.db_data.id
+  instance_id = aws_instance.db.id
 }
 
 

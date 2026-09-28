@@ -1,0 +1,57 @@
+---
+# Monta o cluster Docker Swarm:
+#   - front-a e front-b = os 2 managers (masters) do swarm
+#   - backend-a e backend-b = workers
+# Depois rotula os nodes (role=front / role=backend) para a role "stack"
+# usar como placement constraint e garantir 2 réplicas por instância.
+
+- name: Definir o node bootstrap do swarm (primeiro host do grupo front)
+  ansible.builtin.set_fact:
+    swarm_leader: "{{ groups['front'][0] }}"
+
+- name: Inicializar o swarm no node bootstrap (idempotente)
+  community.docker.docker_swarm:
+    state: present
+    advertise_addr: "{{ swarm_addr }}"
+  when: inventory_hostname == swarm_leader
+
+- name: Obter os join tokens atuais do swarm (executado no bootstrap manager)
+  community.docker.docker_swarm_info:
+  when: inventory_hostname == swarm_leader
+  register: swarm_info_result
+
+- name: Entrar no swarm como manager (demais hosts do grupo front)
+  community.docker.docker_swarm:
+    state: join
+    advertise_addr: "{{ swarm_addr }}"
+    remote_addrs: ["{{ hostvars[swarm_leader].swarm_addr }}:2377"]
+    join_token: "{{ hostvars[swarm_leader].swarm_info_result.swarm_facts.JoinTokens.Manager }}"
+  when: inventory_hostname in groups['front'] and inventory_hostname != swarm_leader
+
+- name: Entrar no swarm como worker (hosts do grupo backend)
+  community.docker.docker_swarm:
+    state: join
+    advertise_addr: "{{ swarm_addr }}"
+    remote_addrs: ["{{ hostvars[swarm_leader].swarm_addr }}:2377"]
+    join_token: "{{ hostvars[swarm_leader].swarm_info_result.swarm_facts.JoinTokens.Worker }}"
+  when: inventory_hostname in groups['backend']
+
+- name: Rotular os nodes de frontend (role=front) - usado no placement do stack
+  community.docker.docker_node:
+    hostname: "{{ hostvars[item].ansible_hostname }}"
+    labels:
+      role: front
+    labels_state: merge
+  loop: "{{ groups['front'] }}"
+  when: inventory_hostname == swarm_leader
+  delegate_to: "{{ swarm_leader }}"
+
+- name: Rotular os nodes de backend (role=backend) - usado no placement do stack
+  community.docker.docker_node:
+    hostname: "{{ hostvars[item].ansible_hostname }}"
+    labels:
+      role: backend
+    labels_state: merge
+  loop: "{{ groups['backend'] }}"
+  when: inventory_hostname == swarm_leader
+  delegate_to: "{{ swarm_leader }}"

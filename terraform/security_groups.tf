@@ -166,6 +166,56 @@ resource "aws_security_group" "db" {
   tags = { Name = "${var.project_name}-db" }
 }
 
+# Docker Swarm - portas internas entre as instancias de front (managers)
+# e backend (workers). Sem isso o "docker swarm join"/overlay network nao
+# funciona entre as instancias.
+resource "aws_security_group" "swarm" {
+  name        = "${var.project_name}-swarm"
+  description = "Portas internas do Docker Swarm (cluster management, gossip e overlay/vxlan) entre front e backend"
+  vpc_id      = aws_vpc.this.id
+
+  ingress {
+    description = "Swarm - cluster management (docker swarm join)"
+    from_port   = 2377
+    to_port     = 2377
+    protocol    = "tcp"
+    self        = true
+  }
+
+  ingress {
+    description = "Swarm - comunicacao entre nodes (gossip, tcp)"
+    from_port   = 7946
+    to_port     = 7946
+    protocol    = "tcp"
+    self        = true
+  }
+
+  ingress {
+    description = "Swarm - comunicacao entre nodes (gossip, udp)"
+    from_port   = 7946
+    to_port     = 7946
+    protocol    = "udp"
+    self        = true
+  }
+
+  ingress {
+    description = "Swarm - overlay network (vxlan data plane)"
+    from_port   = 4789
+    to_port     = 4789
+    protocol    = "udp"
+    self        = true
+  }
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = { Name = "${var.project_name}-swarm" }
+}
+
 # EFS para 2 de front
 resource "aws_security_group" "efs" {
   name        = "${var.project_name}-efs"

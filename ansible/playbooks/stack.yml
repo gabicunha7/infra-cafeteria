@@ -1,0 +1,7 @@
+---
+- name: Deploy do stack (front + back) no Docker Swarm
+  hosts: front[0]
+  become: true
+
+  roles:
+    - stack

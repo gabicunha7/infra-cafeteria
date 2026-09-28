@@ -10,4 +10,4 @@ ansible-playbook \
   -i inventories/production.ini \
   --private-key ~/.ssh/meupardechaves.pem \
   -u ubuntu \
-  playbooks/back.yml "$@"
+  playbooks/swarm.yml "$@"

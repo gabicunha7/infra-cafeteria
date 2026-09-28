@@ -1,4 +1,91 @@
 ---
+# ---------------------------------------------------------------------------
+# Volume de dados (EBS) do MySQL
+#
+# O objetivo e que o banco em si viva num volume EBS separado do disco raiz
+# da instancia: se a instancia "db" cair, o volume (aws_ebs_volume.db_data no
+# terraform) continua existindo e pode ser reanexado a uma instancia nova sem
+# perder nada. Por isso este bloco roda ANTES de instalar o mysql-server: se
+# instalassemos o pacote primeiro, o postinst do Debian/Ubuntu ja inicializa
+# o datadir em /var/lib/mysql em cima do disco raiz, e so depois nao daria
+# pra "mover" isso pro EBS sem lidar com o AppArmor do mysqld. Montando o EBS
+# em /var/lib/mysql antes do apt install, o proprio pacote inicializa o
+# datadir direto no volume - e se o volume ja vier com dados (reanexado de
+# uma instancia anterior), o postinst detecta o datadir existente e so ajusta
+# permissao, sem sobrescrever nada.
+# ---------------------------------------------------------------------------
+
+- name: Detectar o device do volume de dados (fallback p/ nomenclatura NVMe)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if [ -e "{{ db_data_device }}" ]; then
+      echo "{{ db_data_device }}"
+      exit 0
+    fi
+    # Nitro (t3.*) pode expor o volume como /dev/nvmeXn1 em vez do device
+    # pedido no attachment. Descobre o disco raiz e pega o primeiro NVMe que
+    # nao for ele.
+    root_disk="$(lsblk -no PKNAME "$(findmnt -no SOURCE /)" 2>/dev/null || true)"
+    for d in /dev/nvme*n1; do
+      [ -e "$d" ] || continue
+      name="$(basename "$d")"
+      [ "$name" = "$root_disk" ] && continue
+      echo "/dev/$name"
+      exit 0
+    done
+    echo "ERRO: nenhum device de dados encontrado (o volume esta anexado?)" >&2
+    exit 1
+  args:
+    executable: /bin/bash
+  register: db_data_device_result
+  changed_when: false
+  retries: 10
+  delay: 3
+  until: db_data_device_result.rc == 0
+
+- name: Guardar o device de dados resolvido
+  ansible.builtin.set_fact:
+    db_data_device_resolved: "{{ db_data_device_result.stdout }}"
+
+- name: Verificar se o volume de dados ja tem um filesystem
+  ansible.builtin.command: "blkid -o value -s TYPE {{ db_data_device_resolved }}"
+  register: db_data_fstype
+  changed_when: false
+  failed_when: false
+
+- name: Criar filesystem ext4 no volume de dados (so na primeira vez - volume novo/vazio)
+  ansible.builtin.filesystem:
+    fstype: ext4
+    dev: "{{ db_data_device_resolved }}"
+  when: db_data_fstype.stdout | length == 0
+
+- name: Obter o UUID do volume de dados (mais estavel que o nome do device no fstab)
+  ansible.builtin.command: "blkid -o value -s UUID {{ db_data_device_resolved }}"
+  register: db_data_uuid
+  changed_when: false
+
+- name: Garantir que o ponto de montagem existe antes de montar o volume
+  ansible.builtin.file:
+    path: "{{ db_data_mount_path }}"
+    state: directory
+    mode: "0700"
+
+- name: Adicionar o volume de dados ao /etc/fstab (montagem persistente entre reboots)
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    regexp: "^UUID={{ db_data_uuid.stdout }}\\s"
+    line: "UUID={{ db_data_uuid.stdout }}  {{ db_data_mount_path }}  ext4  defaults,nofail  0  2"
+
+- name: Verificar se o volume de dados ja esta montado
+  ansible.builtin.command: "findmnt {{ db_data_mount_path }}"
+  register: db_data_mounted
+  changed_when: false
+  failed_when: false
+
+- name: Montar o volume de dados (aplica o fstab que acabou de ser escrito)
+  ansible.builtin.command: mount -a
+  when: db_data_mounted.rc != 0
+
 - name: Instalar o MySQL Server e o curl
   ansible.builtin.apt:
     name:
@@ -57,10 +144,16 @@
 # limpa e o resultado e sempre o mesmo, nunca acumula duplicata. Isso e seguro
 # aqui porque este role e pra provisionar o banco (schema fixo do projeto),
 # nao pra preservar dados de producao entre execucoes.
+#
+# Se o volume de dados ja vem de uma instancia anterior (reanexado depois de
+# uma queda) e voce QUER manter os dados que ja estao la, rode o playbook com
+# "--skip-tags reset-schema" para pular soo esta tarefa e a de import (elas
+# ficam marcadas com essa tag abaixo).
 - name: Garantir schema limpo antes de importar (evita duplicar linhas em reimports)
   ansible.builtin.command:
     cmd: mysql -u root -e "DROP DATABASE IF EXISTS cafeteria;"
   changed_when: true
+  tags: reset-schema
 
 # "--force" faz o cliente mysql pular por cima de qualquer erro linha a linha
 # e continuar ate o fim (defesa extra), mas com o schema sempre limpo agora
@@ -71,3 +164,4 @@
     executable: /bin/bash
   changed_when: true
   failed_when: false
+  tags: reset-schema

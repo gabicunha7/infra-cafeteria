@@ -149,6 +149,36 @@ variable "backend_port" {
   }
 }
 
+variable "db_data_volume_size" {
+  description = "Tamanho (GB) do volume EBS de dados do MySQL - separado do disco raiz para poder ser reanexado a outra instancia sem perder o banco"
+  type        = number
+  default     = 20
+}
+
+variable "lab_instance_profile_name" {
+  description = "Nome do instance profile ja existente no AWS Academy Learner Lab (normalmente 'LabInstanceProfile', associado ao 'LabRole') - usado pela instancia db para o CloudWatch Agent poder publicar metricas, ja que o Lab nao permite criar roles/policies IAM proprios."
+  type        = string
+  default     = "LabInstanceProfile"
+}
+
+variable "db_alert_threshold_percent" {
+  description = "Percentual de uso do volume de dados do MySQL que dispara o alarme. ATENCAO: esta em 1 (bem baixo) so para TESTAR o alarme de ponta a ponta - depois do teste, mude para 90 (o valor real) e rode 'terraform apply' de novo."
+  type        = number
+  default     = 1
+}
+
+variable "db_alert_email" {
+  description = "Email que recebe o alarme do CloudWatch quando o armazenamento do volume de dados do MySQL atinge o limite"
+  type        = string
+  default     = "testesgabi16@gmail.com"
+}
+
+variable "db_data_device_name" {
+  description = "Device name usado para anexar o volume EBS de dados na instancia de banco"
+  type        = string
+  default     = "/dev/xvdf"
+}
+
 variable "db_port" {
   description = "Porta do serviço de banco de dados rodando na instância privada"
   type        = number

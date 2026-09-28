@@ -1,8 +1,18 @@
 ---
+stack_name: cafeteria
+stack_remote_dir: /opt/cafeteria
+
+# --- Frontend ---
+front_image: gabicunha7/front-kento-cafe:latest
+front_replicas: 4     # 4 containers no total, 2 por instância de front (front-a / front-b)
+
+front_dockerhub_login: false
+front_dockerhub_username: ""
+front_dockerhub_password: ""
+
+# --- Backend ---
 back_image: gabicunha7/back-kento-cafe:latest
-back_container_name: cafeteria-back
-back_host_port: 8080
-back_container_port: 8080
+back_replicas: 4      # 4 containers no total, 2 por instância de backend (backend-a / backend-b)
 
 back_dockerhub_login: false
 back_dockerhub_username: ""

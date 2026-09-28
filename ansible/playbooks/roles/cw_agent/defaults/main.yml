@@ -1,0 +1,5 @@
+---
+# Path monitorado pelo CloudWatch Agent (mesmo mount point do volume EBS de
+# dados do MySQL, montado pela role "db").
+cw_agent_disk_path: /var/lib/mysql
+cw_agent_config_path: /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json

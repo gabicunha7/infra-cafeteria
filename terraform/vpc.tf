@@ -81,21 +81,33 @@ resource "aws_route_table_association" "public_front_b" {
 }
 
 
-# NAT Gateway
+# NAT Gateway - AZ-a (atende private_backend_a e private_db, ambas na AZ-a)
 resource "aws_eip" "nat" {
   domain = "vpc"
-  tags   = { Name = "${var.project_name}-eip-nat" }
+  tags   = { Name = "${var.project_name}-eip-nat-a" }
 }
 
 resource "aws_nat_gateway" "ngw" {
   allocation_id = aws_eip.nat.id
   subnet_id     = aws_subnet.public_front_a.id
 
-  tags       = { Name = "${var.project_name}-ngw" }
+  tags       = { Name = "${var.project_name}-ngw-a" }
   depends_on = [aws_internet_gateway.igw]
 }
 
-# RT privada e NAT gateway
+resource "aws_eip" "nat_b" {
+  domain = "vpc"
+  tags   = { Name = "${var.project_name}-eip-nat-b" }
+}
+
+resource "aws_nat_gateway" "ngw_b" {
+  allocation_id = aws_eip.nat_b.id
+  subnet_id     = aws_subnet.public_front_b.id
+
+  tags       = { Name = "${var.project_name}-ngw-b" }
+  depends_on = [aws_internet_gateway.igw]
+}
+
 resource "aws_route_table" "private" {
   vpc_id = aws_vpc.this.id
 
@@ -104,7 +116,18 @@ resource "aws_route_table" "private" {
     nat_gateway_id = aws_nat_gateway.ngw.id
   }
 
-  tags = { Name = "${var.project_name}-rt-private" }
+  tags = { Name = "${var.project_name}-rt-private-a" }
+}
+
+resource "aws_route_table" "private_b" {
+  vpc_id = aws_vpc.this.id
+
+  route {
+    cidr_block     = "0.0.0.0/0"
+    nat_gateway_id = aws_nat_gateway.ngw_b.id
+  }
+
+  tags = { Name = "${var.project_name}-rt-private-b" }
 }
 
 resource "aws_route_table_association" "private_backend_a" {
@@ -114,7 +137,7 @@ resource "aws_route_table_association" "private_backend_a" {
 
 resource "aws_route_table_association" "private_backend_b" {
   subnet_id      = aws_subnet.private_backend_b.id
-  route_table_id = aws_route_table.private.id
+  route_table_id = aws_route_table.private_b.id
 }
 
 resource "aws_route_table_association" "private_db" {
@@ -130,5 +153,5 @@ resource "aws_subnet" "private_messaging_b" {
 }
 resource "aws_route_table_association" "private_messaging_b" {
   subnet_id      = aws_subnet.private_messaging_b.id
-  route_table_id = aws_route_table.private.id
+  route_table_id = aws_route_table.private_b.id
 }

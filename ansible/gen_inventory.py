@@ -2,6 +2,12 @@
 """
 Gera infra-cafeteria/ansible/inventories/production.ini a partir dos outputs do Terraform.
 
+Cada host de [front] e [backend] recebe tambem um host var "swarm_addr":
+o IP PRIVADO (dentro da VPC) usado pela role "swarm" como advertise_addr /
+remote_addrs do Docker Swarm. Para o front isso e' diferente de
+"ansible_host" (que continua sendo o IP publico, usado so' para SSH) -
+o swarm nunca deve anunciar/discar o IP publico.
+
 Uso:
   cd infra-cafeteria/terraform
   terraform output -json | python3 ../ansible/gen_inventory.py > ../ansible/inventories/production.ini
@@ -98,12 +104,12 @@ extra_vars_block = ("\n".join(extra_vars_lines) + "\n") if extra_vars_lines else
 # e host com o mesmo nome, mas avisa que isso e ambiguo. As roles devem pegar o
 # host via groups['db'][0] em vez de literalmente hostvars['db'].
 out = f"""[front]
-front-a ansible_host={val("front_a_public_ip")}
-front-b ansible_host={val("front_b_public_ip")}
+front-a ansible_host={val("front_a_public_ip")} swarm_addr={val("front_a_private_ip")}
+front-b ansible_host={val("front_b_public_ip")} swarm_addr={val("front_b_private_ip")}
 
 [backend]
-backend-a ansible_host={val("backend_a_private_ip")}
-backend-b ansible_host={val("backend_b_private_ip")}
+backend-a ansible_host={val("backend_a_private_ip")} swarm_addr={val("backend_a_private_ip")}
+backend-b ansible_host={val("backend_b_private_ip")} swarm_addr={val("backend_b_private_ip")}
 
 [db]
 db-a ansible_host={val("db_private_ip")}

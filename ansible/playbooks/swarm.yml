@@ -1,0 +1,8 @@
+---
+- name: Provisiona o Docker Swarm (2 masters em front, workers em backend)
+  hosts: front:backend
+  become: true
+
+  roles:
+    - docker
+    - swarm

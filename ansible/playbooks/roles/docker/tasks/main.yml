@@ -44,9 +44,11 @@
     state: present
     update_cache: true
 
-- name: Instalar SDK Python do Docker (necessario para os modulos community.docker)
+- name: Instalar SDK Python do Docker e jsondiff (necessarios para os modulos community.docker, incl. docker_stack)
   ansible.builtin.pip:
-    name: docker
+    name:
+      - docker
+      - jsondiff
     state: present
     extra_args: --break-system-packages
 

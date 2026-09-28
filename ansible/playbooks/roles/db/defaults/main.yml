@@ -2,3 +2,11 @@
 # URL do dump de schema + usuario da aplicacao (repo do backend).
 # So baixamos esse arquivo especifico, nao o repo inteiro.
 db_schema_sql_url: "https://raw.githubusercontent.com/santanalucasrod/PI-Grupo-8-BackEnd/main/kentocafe_banco_v8.sql"
+
+# Device do volume EBS de dados (precisa bater com var.db_data_device_name
+# no terraform/variables.tf). Em instancias Nitro (ex.: t3.*) a AWS as vezes
+# expõe o volume como /dev/nvmeXn1 em vez do nome pedido no attachment - a
+# task "Detectar o device..." abaixo cai pra esse fallback automaticamente
+# se /dev/xvdf nao existir.
+db_data_device: "/dev/xvdf"
+db_data_mount_path: /var/lib/mysql
