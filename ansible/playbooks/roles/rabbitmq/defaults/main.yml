@@ -1,0 +1,19 @@
+---
+# Repo do microsservico de notificacoes: de la vem o Dockerfile do RabbitMQ
+# (rabbitmq:4.1-management + plugin rabbitmq_delayed_message_exchange, que o
+# servico usa para agendar os alertas de pedido atrasado).
+rabbitmq_repo_raw_base: "https://raw.githubusercontent.com/GuiTrevizSPTech/kento-cafe-notifications"
+rabbitmq_repo_ref: main
+rabbitmq_dockerfile_url: "{{ rabbitmq_repo_raw_base }}/{{ rabbitmq_repo_ref }}/rabbitmq/Dockerfile"
+
+rabbitmq_remote_dir: /opt/rabbitmq
+rabbitmq_container_name: rabbitmq
+rabbitmq_image: kento-rabbitmq:local
+
+rabbitmq_amqp_port: 5672
+rabbitmq_management_port: 15672
+
+# Credenciais: nunca ficam no repo. Exporte RABBITMQ_PASS (e opcionalmente
+# RABBITMQ_USER) no ambiente de quem roda o ansible-playbook.
+rabbitmq_user: "{{ lookup('env', 'RABBITMQ_USER') | default('kento', true) }}"
+rabbitmq_pass: "{{ lookup('env', 'RABBITMQ_PASS') | default('', true) }}"

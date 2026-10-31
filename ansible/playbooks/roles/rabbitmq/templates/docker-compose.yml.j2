@@ -1,0 +1,27 @@
+services:
+  rabbitmq:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: {{ rabbitmq_image }}
+    container_name: {{ rabbitmq_container_name }}
+    # hostname fixo: o RabbitMQ guarda os dados em /var/lib/rabbitmq/mnesia/rabbit@<hostname>;
+    # se o hostname mudasse ao recriar o container, filas e usuarios "sumiriam".
+    hostname: rabbitmq
+    restart: unless-stopped
+    ports:
+      - "{{ rabbitmq_amqp_port }}:5672"
+      - "{{ rabbitmq_management_port }}:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  rabbitmq_data:

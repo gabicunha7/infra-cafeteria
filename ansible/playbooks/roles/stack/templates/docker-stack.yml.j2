@@ -34,6 +34,8 @@ services:
       SPRING_DATASOURCE_URL: "jdbc:mysql://{{ hostvars[groups['db'][0]]['ansible_host'] }}:{{ back_db_port }}/{{ back_db_name }}"
       SPRING_DATASOURCE_USERNAME: "{{ back_db_user }}"
       SPRING_DATASOURCE_PASSWORD: "{{ back_db_password }}"
+      AWS_S3_BUCKET_BRONZE: "{{ back_s3_bucket }}"
+      AWS_REGION: "{{ back_aws_region }}"
     ports:
       - target: 8080
         published: 8080
@@ -43,6 +45,33 @@ services:
       - cafeteria_net
     deploy:
       replicas: {{ back_replicas }}
+      placement:
+        constraints:
+          - node.labels.role == backend
+      restart_policy:
+        condition: any
+        delay: 5s
+        max_attempts: 3
+      update_config:
+        parallelism: 1
+        order: start-first
+        failure_action: rollback
+
+  monitoramento:
+    image: "{{ monitoramento_image }}"
+    environment:
+      RABBITMQ_HOST: "{{ hostvars[groups['messaging'][0]]['ansible_host'] }}"
+      RABBITMQ_USER: "{{ monitoramento_rabbitmq_user }}"
+      RABBITMQ_PASS: "{{ monitoramento_rabbitmq_pass }}"
+      DB_URL: "jdbc:mysql://{{ hostvars[groups['db'][0]]['ansible_host'] }}:{{ back_db_port }}/{{ monitoramento_db_name }}"
+      DB_USER: "{{ monitoramento_db_user }}"
+      DB_PASS: "{{ monitoramento_db_password }}"
+      PRAZO_BASE: "{{ monitoramento_prazo_base }}"
+      PRAZO_POR_ITEM: "{{ monitoramento_prazo_por_item }}"
+    networks:
+      - cafeteria_net
+    deploy:
+      replicas: {{ monitoramento_replicas }}
       placement:
         constraints:
           - node.labels.role == backend

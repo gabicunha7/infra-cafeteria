@@ -10,3 +10,9 @@ db_schema_sql_url: "https://raw.githubusercontent.com/santanalucasrod/PI-Grupo-8
 # se /dev/xvdf nao existir.
 db_data_device: "/dev/xvdf"
 db_data_mount_path: /var/lib/mysql
+
+# Schema e usuario do microsservico kento-cafe-notifications ("monitoramento").
+# A senha NAO fica no repo: exporte MONITOR_DB_PASSWORD antes de rodar o playbook.
+monitoramento_db_name: monitoramento_pedidos
+monitoramento_db_user: monitor
+monitoramento_db_password: "{{ lookup('env', 'MONITOR_DB_PASSWORD') | default('', true) }}"

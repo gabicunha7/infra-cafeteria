@@ -1,0 +1,285 @@
+---
+# Verifica se a mensageria (RabbitMQ + app monitoramento) esta funcionando.
+#
+# Uso (a partir de infra-cafeteria/ansible):
+#   export RABBITMQ_PASS='...'
+#   ./verify-messaging.sh                        # checagens rapidas
+#   ./verify-messaging.sh -e verify_e2e=true     # + teste de ponta a ponta
+#
+# O teste de ponta a ponta publica um pedido de teste e espera o alerta de
+# atraso chegar. Com os prazos padrao (PT5M + PT2M/item) isso leva ~9 min; para
+# acelerar, faca antes o deploy do stack com prazos curtos:
+#   ./deploy-stack.sh -e monitoramento_prazo_base=PT20S -e monitoramento_prazo_por_item=PT5S
+# ATENCAO: o teste cria um registro de teste (pedidoId 9xxxxx) no banco do monitoramento.
+
+# ---------------------------------------------------------------- 1) Broker
+- name: "1/3 - RabbitMQ (broker, plugin, topologia e consumidores)"
+  hosts: messaging
+  become: true
+  gather_facts: true
+
+  vars:
+    rabbitmq_container: rabbitmq
+    rabbitmq_user: "{{ lookup('env', 'RABBITMQ_USER') | default('kento', true) }}"
+    rabbitmq_pass: "{{ lookup('env', 'RABBITMQ_PASS') | default('', true) }}"
+    mgmt_url: "http://127.0.0.1:15672"
+
+    expected_queues:
+      - monitoramento.pedido-criado
+      - monitoramento.status-alterado
+      - monitoramento.alertas
+      - monitoramento.pedido-criado.dlq
+      - monitoramento.status-alterado.dlq
+      - monitoramento.alertas.dlq
+    consumer_queues:      # filas que o app consome (precisam de >= 1 consumidor)
+      - monitoramento.pedido-criado
+      - monitoramento.status-alterado
+      - monitoramento.alertas
+    expected_exchanges:
+      - pedido.events
+      - monitoramento.events
+      - monitoramento.delayed
+      - monitoramento.dlx
+
+    # --- teste de ponta a ponta (desligado por padrao) ---
+    verify_e2e: false
+    verify_wait_retries: 60     # x verify_wait_delay segundos
+    verify_wait_delay: 10
+    verify_test_queue: teste-atrasado
+    verify_pedido_id: "{{ 900000 + (ansible_date_time.epoch | int % 90000) }}"
+    verify_event:
+      pedidoId: "{{ verify_pedido_id | int }}"
+      nomeCliente: "Teste Ansible"
+      quantidadeItens: 2
+      funcionarioId: 1
+      criadoEm: "{{ ansible_date_time.iso8601 }}"
+
+  tasks:
+    - name: Container do RabbitMQ esta saudavel
+      ansible.builtin.command: "docker inspect -f '{% raw %}{{.State.Health.Status}}{% endraw %}' {{ rabbitmq_container }}"
+      register: health
+      changed_when: false
+      failed_when: false
+
+    - name: Broker responde (rabbitmq-diagnostics check_running)
+      ansible.builtin.command: "docker exec {{ rabbitmq_container }} rabbitmq-diagnostics -q check_running"
+      register: running
+      changed_when: false
+      failed_when: false
+
+    - name: Plugin de delayed message habilitado
+      ansible.builtin.command: "docker exec {{ rabbitmq_container }} rabbitmq-plugins list -e -m"
+      register: plugins
+      changed_when: false
+      failed_when: false
+
+    - name: Listar filas (nome e consumidores)
+      ansible.builtin.command: "docker exec {{ rabbitmq_container }} rabbitmqctl -q list_queues name consumers --formatter json"
+      register: queues_raw
+      changed_when: false
+      failed_when: false
+
+    - name: Listar exchanges (nome e tipo)
+      ansible.builtin.command: "docker exec {{ rabbitmq_container }} rabbitmqctl -q list_exchanges name type --formatter json"
+      register: exchanges_raw
+      changed_when: false
+      failed_when: false
+
+    - name: Interpretar a saida do rabbitmqctl
+      ansible.builtin.set_fact:
+        queues: "{{ (queues_raw.stdout | from_json) if queues_raw.rc == 0 and queues_raw.stdout | length > 0 else [] }}"
+        exchanges: "{{ (exchanges_raw.stdout | from_json) if exchanges_raw.rc == 0 and exchanges_raw.stdout | length > 0 else [] }}"
+
+    - name: Calcular o que falta
+      ansible.builtin.set_fact:
+        missing_queues: "{{ expected_queues | difference(queues | map(attribute='name') | list) }}"
+        missing_exchanges: "{{ expected_exchanges | difference(exchanges | map(attribute='name') | list) }}"
+        queues_without_consumer: "{{ queues | selectattr('name', 'in', consumer_queues) | selectattr('consumers', 'lt', 1) | map(attribute='name') | list }}"
+        delayed_ok: "{{ exchanges | selectattr('name', 'equalto', 'monitoramento.delayed') | selectattr('type', 'equalto', 'x-delayed-message') | list | length == 1 }}"
+
+    - name: Resumo do broker
+      ansible.builtin.debug:
+        msg:
+          - "container: {{ health.stdout | default('?') }}"
+          - "check_running rc: {{ running.rc }}"
+          - "filas: {{ queues | map(attribute='name') | list | sort }}"
+          - "filas ausentes: {{ missing_queues }}"
+          - "exchanges ausentes: {{ missing_exchanges }}"
+          - "filas sem consumidor: {{ queues_without_consumer }}"
+
+    - name: Validar broker
+      ansible.builtin.assert:
+        that:
+          - health.stdout == 'healthy'
+          - running.rc == 0
+          - "'rabbitmq_delayed_message_exchange' in plugins.stdout"
+          - missing_exchanges | length == 0
+          - delayed_ok | bool
+          - missing_queues | length == 0
+          - queues_without_consumer | length == 0
+        success_msg: "RabbitMQ OK: saudavel, plugin ativo, topologia criada e app consumindo as filas."
+        fail_msg: >-
+          Falha no broker. Se faltam filas/exchanges ou consumidores, o app
+          monitoramento nao conectou (veja o passo 2/3 e a RABBITMQ_PASS);
+          a topologia e' criada pelo app quando ele sobe.
+
+    # ------------------------------------------------ ponta a ponta (opcional)
+    - name: Teste de ponta a ponta (pedido.criado -> alerta pedido.atrasado)
+      when: verify_e2e | bool
+      block:
+        - name: Criar fila temporaria do teste (expira sozinha em 15 min)
+          ansible.builtin.command:
+            argv:
+              - curl
+              - -sS
+              - -f
+              - -u
+              - "{{ rabbitmq_user }}:{{ rabbitmq_pass }}"
+              - -H
+              - "content-type: application/json"
+              - -X
+              - PUT
+              - "{{ mgmt_url }}/api/queues/%2F/{{ verify_test_queue }}"
+              - -d
+              - '{"durable": false, "auto_delete": false, "arguments": {"x-expires": 900000}}'
+          changed_when: true
+          no_log: true
+
+        - name: Ligar a fila temporaria em monitoramento.events (pedido.atrasado)
+          ansible.builtin.command:
+            argv:
+              - curl
+              - -sS
+              - -f
+              - -u
+              - "{{ rabbitmq_user }}:{{ rabbitmq_pass }}"
+              - -H
+              - "content-type: application/json"
+              - -X
+              - POST
+              - "{{ mgmt_url }}/api/bindings/%2F/e/monitoramento.events/q/{{ verify_test_queue }}"
+              - -d
+              - '{"routing_key": "pedido.atrasado"}'
+          changed_when: true
+          no_log: true
+
+        - name: Publicar pedido.criado em pedido.events
+          ansible.builtin.command:
+            argv:
+              - curl
+              - -sS
+              - -f
+              - -u
+              - "{{ rabbitmq_user }}:{{ rabbitmq_pass }}"
+              - -H
+              - "content-type: application/json"
+              - -X
+              - POST
+              - "{{ mgmt_url }}/api/exchanges/%2F/pedido.events/publish"
+              - -d
+              - "{{ {'properties': {'content_type': 'application/json'}, 'routing_key': 'pedido.criado', 'payload': verify_event | to_json, 'payload_encoding': 'string'} | to_json }}"
+          register: publish
+          changed_when: true
+          no_log: true
+
+        - name: A mensagem foi roteada para a fila do app?
+          ansible.builtin.assert:
+            that: (publish.stdout | from_json).routed
+            fail_msg: "pedido.criado nao foi roteado (binding pedido.events -> monitoramento.pedido-criado ausente)."
+
+        - name: "Aguardar o alerta de atraso (ate {{ verify_wait_retries * verify_wait_delay }}s)"
+          ansible.builtin.command:
+            argv:
+              - curl
+              - -sS
+              - -f
+              - -u
+              - "{{ rabbitmq_user }}:{{ rabbitmq_pass }}"
+              - -H
+              - "content-type: application/json"
+              - -X
+              - POST
+              - "{{ mgmt_url }}/api/queues/%2F/{{ verify_test_queue }}/get"
+              - -d
+              - '{"count": 1, "ackmode": "ack_requeue_false", "encoding": "auto"}'
+          register: alerta
+          until: alerta.rc == 0 and (alerta.stdout | from_json | length) > 0
+          retries: "{{ verify_wait_retries }}"
+          delay: "{{ verify_wait_delay }}"
+          changed_when: false
+          no_log: true
+
+        - name: Conferir o conteudo do alerta
+          ansible.builtin.assert:
+            that:
+              - (((alerta.stdout | from_json)[0].payload) | from_json).pedidoId == (verify_pedido_id | int)
+            success_msg: "Ponta a ponta OK: o alerta pedido.atrasado do pedido {{ verify_pedido_id }} chegou."
+            fail_msg: "Chegou uma mensagem, mas nao e' o alerta do pedido de teste {{ verify_pedido_id }}."
+
+      always:
+        - name: Remover a fila temporaria do teste
+          ansible.builtin.command:
+            argv:
+              - curl
+              - -sS
+              - -u
+              - "{{ rabbitmq_user }}:{{ rabbitmq_pass }}"
+              - -X
+              - DELETE
+              - "{{ mgmt_url }}/api/queues/%2F/{{ verify_test_queue }}"
+          changed_when: true
+          failed_when: false
+          no_log: true
+
+# ------------------------------------------------------------------- 2) App
+- name: "2/3 - App monitoramento (servico no swarm)"
+  hosts: front[0]
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Replicas do servico monitoramento
+      ansible.builtin.command: "docker stack services cafeteria --format '{% raw %}{{.Name}} {{.Replicas}}{% endraw %}'"
+      register: services
+      changed_when: false
+
+    - name: Ultimos logs do monitoramento
+      ansible.builtin.shell: "docker service logs cafeteria_monitoramento --tail 300 2>&1"
+      args:
+        executable: /bin/bash
+      register: app_logs
+      changed_when: false
+      failed_when: false
+
+    - name: Validar o app
+      ansible.builtin.assert:
+        that:
+          - "'cafeteria_monitoramento 1/1' in services.stdout"
+          - "'Started MonitoramentoApplication' in app_logs.stdout"
+          - "'ACCESS_REFUSED' not in app_logs.stdout"
+          - "'Connection refused' not in app_logs.stdout"
+        success_msg: "App OK: 1/1 replica, iniciou e sem erro de conexao com o RabbitMQ."
+        fail_msg: >-
+          App com problema. Servicos: {{ services.stdout_lines }}.
+          ACCESS_REFUSED = senha do RabbitMQ diferente entre o broker e o stack;
+          Connection refused = IP/porta do broker ou security group.
+
+# ------------------------------------------------------------------- 3) Banco
+- name: "3/3 - Banco do monitoramento (migrations do Flyway)"
+  hosts: db
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Listar tabelas do schema monitoramento_pedidos
+      ansible.builtin.command: mysql -u root -N -e "SHOW TABLES FROM monitoramento_pedidos"
+      register: tabelas
+      changed_when: false
+
+    - name: Validar que o Flyway criou as tabelas
+      ansible.builtin.assert:
+        that:
+          - "'flyway_schema_history' in tabelas.stdout"
+          - tabelas.stdout_lines | length > 1
+        success_msg: "Banco OK: tabelas {{ tabelas.stdout_lines }}"
+        fail_msg: "O schema monitoramento_pedidos nao tem as tabelas do app (o app nunca conectou no banco?)."

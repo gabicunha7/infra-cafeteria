@@ -165,3 +165,29 @@
   changed_when: true
   failed_when: false
   tags: reset-schema
+
+# ---------------------------------------------------------------------------
+# Banco do microsservico "monitoramento" (kento-cafe-notifications).
+# Schema separado do "cafeteria" e usuario proprio, so com acesso a ele.
+# As tabelas sao criadas pelo Flyway quando o app sobe. Tudo idempotente e
+# SEM a tag reset-schema: rodar de novo nunca apaga dados do monitoramento.
+# ---------------------------------------------------------------------------
+- name: Garantir que a senha do usuario do monitoramento foi fornecida
+  ansible.builtin.assert:
+    that:
+      - monitoramento_db_password | length > 0
+    fail_msg: >-
+      monitoramento_db_password esta vazio. Exporte MONITOR_DB_PASSWORD antes de
+      rodar o playbook ou passe -e monitoramento_db_password=...
+
+- name: Criar schema e usuario do monitoramento (idempotente)
+  ansible.builtin.command:
+    cmd: mysql -u root
+    stdin: |
+      CREATE DATABASE IF NOT EXISTS `{{ monitoramento_db_name }}` CHARACTER SET utf8mb4;
+      CREATE USER IF NOT EXISTS '{{ monitoramento_db_user }}'@'%' IDENTIFIED BY '{{ monitoramento_db_password }}';
+      ALTER USER '{{ monitoramento_db_user }}'@'%' IDENTIFIED BY '{{ monitoramento_db_password }}';
+      GRANT ALL PRIVILEGES ON `{{ monitoramento_db_name }}`.* TO '{{ monitoramento_db_user }}'@'%';
+      FLUSH PRIVILEGES;
+  changed_when: true
+  no_log: true

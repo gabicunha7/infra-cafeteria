@@ -38,6 +38,9 @@ resource "aws_instance" "backend_a" {
   subnet_id              = aws_subnet.private_backend_a.id
   vpc_security_group_ids = [aws_security_group.backend.id, aws_security_group.swarm.id]
   key_name               = var.key_name
+  # Perfil do Learner Lab: da ao backend credenciais para acessar o S3
+  # (upload de imagens de produto) via cadeia padrao de credenciais da AWS.
+  iam_instance_profile   = data.aws_iam_instance_profile.lab.name
 
   root_block_device {
     volume_size = 10
@@ -53,6 +56,9 @@ resource "aws_instance" "backend_b" {
   subnet_id              = aws_subnet.private_backend_b.id
   vpc_security_group_ids = [aws_security_group.backend.id, aws_security_group.swarm.id]
   key_name               = var.key_name
+  # Perfil do Learner Lab: da ao backend credenciais para acessar o S3
+  # (upload de imagens de produto) via cadeia padrao de credenciais da AWS.
+  iam_instance_profile   = data.aws_iam_instance_profile.lab.name
 
   root_block_device {
     volume_size = 10

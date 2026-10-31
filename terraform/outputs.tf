@@ -96,3 +96,9 @@ output "athena_results_location" {
   description = "Caminho S3 (bucket client + prefixo) onde o Athena grava o resultado das queries"
   value       = "s3://${local.athena_results_bucket}/${local.athena_results_prefix}"
 }
+
+# Mensageria (RabbitMQ)
+output "messaging_private_ip" {
+  description = "IP privado da instancia de mensageria (RabbitMQ) - AMQP em 5672, painel de management em 15672"
+  value       = aws_instance.messaging_b.private_ip
+}

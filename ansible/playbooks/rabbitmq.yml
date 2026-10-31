@@ -1,0 +1,8 @@
+---
+- name: Provisiona o RabbitMQ (mensageria) via Docker na instancia messaging
+  hosts: messaging
+  become: true
+
+  roles:
+    - docker
+    - rabbitmq

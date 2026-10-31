@@ -25,4 +25,32 @@ back_db_user: "developer"
 # Nunca deixe a senha real aqui hardcoded (isso ja vazou pro git antes).
 # Exporte BACK_DB_PASSWORD no ambiente de quem roda o ansible-playbook, ou
 # passe via "-e back_db_password=..." / group_vars com Ansible Vault.
+# Bucket S3 onde o backend grava as imagens (vira AWS_S3_BUCKET_BRONZE no container).
+# Vem do inventario (var "s3_bucket_raw", gerada pelo gen_inventory.py a partir do
+# output do terraform). Para sobrescrever na hora do deploy:
+#   ./deploy-stack.sh -e s3_bucket_raw=meu-bucket
+back_s3_bucket: "{{ s3_bucket_raw | default('', true) }}"
+back_aws_region: "us-east-1"
 back_db_password: "{{ lookup('env', 'BACK_DB_PASSWORD') | default('', true) }}"
+
+# --- Monitoramento (kento-cafe-notifications) ---
+# ATENCAO: confirme o usuario do Docker Hub usado pelo CI do repo
+# (secrets.DOCKERHUB_USERNAME) - a imagem e <usuario>/mensageria-kento-cafe:latest.
+monitoramento_image: gabicunha7/mensageria-kento-cafe:latest
+monitoramento_replicas: 1
+
+monitoramento_dockerhub_login: false
+monitoramento_dockerhub_username: ""
+monitoramento_dockerhub_password: ""
+
+monitoramento_db_name: monitoramento_pedidos
+monitoramento_db_user: monitor
+monitoramento_db_password: "{{ lookup('env', 'MONITOR_DB_PASSWORD') | default('', true) }}"
+
+# Broker da instancia "messaging" (mesmas credenciais do deploy-rabbitmq.sh)
+monitoramento_rabbitmq_user: "{{ lookup('env', 'RABBITMQ_USER') | default('kento', true) }}"
+monitoramento_rabbitmq_pass: "{{ lookup('env', 'RABBITMQ_PASS') | default('', true) }}"
+
+# Prazos do alerta de pedido atrasado (ISO-8601)
+monitoramento_prazo_base: PT5M
+monitoramento_prazo_por_item: PT2M

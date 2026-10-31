@@ -77,6 +77,22 @@ proxy_command = (
 backend_alb_dns = val("alb_backend_dns", required=False)
 efs_dns = val("efs_dns_name", required=False)
 
+# A instancia de mensageria (RabbitMQ) e' opcional: se o output ainda nao
+# existe no state (terraform apply pendente), o grupo [messaging] fica de fora
+# e o resto do inventario continua sendo gerado normalmente.
+messaging_ip = val("messaging_private_ip", required=False)
+if messaging_ip:
+    messaging_block = f"[messaging]\nmessaging-b ansible_host={messaging_ip}\n\n"
+    private_children = "backend\ndb\nmessaging"
+else:
+    messaging_block = ""
+    private_children = "backend\ndb"
+    print(
+        "[gen_inventory] AVISO: output 'messaging_private_ip' ausente - rode "
+        "'terraform apply' para criar/registrar a instancia de mensageria.",
+        file=sys.stderr,
+    )
+
 extra_vars_lines = []
 if backend_alb_dns:
     extra_vars_lines.append(f"backend_alb_dns={backend_alb_dns}")
@@ -97,6 +113,21 @@ else:
         file=sys.stderr,
     )
 
+# Bucket "raw" (bronze) usado pelo backend para guardar imagens de produto.
+# O nome tem sufixo aleatorio e muda a cada terraform apply em conta nova,
+# entao vem do output do terraform em vez de ficar fixo no codigo do backend.
+s3_buckets = val("s3_bucket_names", required=False) or {}
+s3_bucket_raw = s3_buckets.get("raw")
+if s3_bucket_raw:
+    extra_vars_lines.append(f"s3_bucket_raw={s3_bucket_raw}")
+else:
+    print(
+        "[gen_inventory] AVISO: output 's3_bucket_names' ausente - o backend "
+        "vai falhar no deploy ate o terraform apply criar os buckets "
+        "(ou passe -e s3_bucket_raw=<nome>).",
+        file=sys.stderr,
+    )
+
 extra_vars_block = ("\n".join(extra_vars_lines) + "\n") if extra_vars_lines else ""
 
 # Observacao sobre o grupo/host [db]: o host e chamado "db-a" (nao "db") de
@@ -114,9 +145,8 @@ backend-b ansible_host={val("backend_b_private_ip")} swarm_addr={val("backend_b_
 [db]
 db-a ansible_host={val("db_private_ip")}
 
-[private:children]
-backend
-db
+{messaging_block}[private:children]
+{private_children}
 
 [all:vars]
 ansible_user=ubuntu

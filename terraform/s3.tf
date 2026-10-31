@@ -66,3 +66,20 @@ resource "aws_s3_bucket_policy" "public_rw" {
 
   depends_on = [aws_s3_bucket_public_access_block.data]
 }
+
+# CORS em todos os buckets (raw, trusted, client). O backend responde
+# /api/produtos/{id}/imagem com um redirect para uma URL pre-assinada do S3 e o
+# front acessa o bucket direto do navegador (XMLHttpRequest); sem estes headers
+# o navegador bloqueia a resposta ("No Access-Control-Allow-Origin").
+resource "aws_s3_bucket_cors_configuration" "data" {
+  for_each = aws_s3_bucket.data
+
+  bucket = each.value.id
+
+  cors_rule {
+    allowed_headers = ["*"]
+    allowed_methods = ["GET", "HEAD", "PUT", "POST"]
+    allowed_origins = ["*"]
+    expose_headers  = []
+  }
+}
