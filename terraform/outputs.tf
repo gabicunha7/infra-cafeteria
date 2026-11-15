@@ -67,12 +67,12 @@ output "efs_dns_name" {
 #  S3 (data lake, medalhão) 
 output "s3_bucket_names" {
   description = "Nomes reais dos 3 buckets criados (raw, trusted, client)"
-  value       = { for k, b in aws_s3_bucket.data : k => b.bucket }
+  value       = { for k, b in terraform_data.s3_bucket : k => b.output.name }
 }
 
 output "s3_bucket_arns" {
   description = "ARNs dos 3 buckets criados"
-  value       = { for k, b in aws_s3_bucket.data : k => b.arn }
+  value       = { for k, b in terraform_data.s3_bucket : k => "arn:aws:s3:::${b.output.name}" }
 }
 
 # Glue

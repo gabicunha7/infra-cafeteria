@@ -235,3 +235,9 @@ variable "rabbitmq_management_port" {
   type        = number
   default     = 15672
 }
+
+variable "python_cmd" {
+  description = "Comando do Python usado para criar/apagar os buckets S3 via AWS CLI (scripts/s3_bucket.py). No Windows normalmente python; no Linux/Mac, python3."
+  type        = string
+  default     = "python"
+}

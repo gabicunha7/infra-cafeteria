@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.0"
+  required_version = ">= 1.4" # terraform_data (s3.tf) existe a partir da 1.4
 
   required_providers {
     aws = {
@@ -16,18 +16,9 @@ terraform {
 provider "aws" {
   region = var.region
 
-  # A causa do "TERRAFORM CRASH" (panic ObjectStatus(0) ao salvar o state)
-  # foi uma corrida de "eventual consistency" do S3: como aws_vpc, aws_efs_
-  # file_system, aws_ebs_volume, os 2 aws_eip, o SNS e os 3 aws_s3_bucket
-  # (for_each) nao dependem uns dos outros, o Terraform disparava todos em
-  # paralelo (default = 10 operacoes simultaneas). Ao criar varios buckets
-  # S3 quase ao mesmo tempo, a leitura de confirmacao pos-create de um deles
-  # (HeadBucket) por vezes volta inconsistente - e essa versao do Terraform
-  # trata isso com um panic em vez de um erro limpo, em vez de so re-tentar.
-  # max_retries mais alto da ao SDK da AWS mais chances de resolver esse tipo
-  # de inconsistencia transitoria sozinho, sem nem chegar a expor o problema
-  # pro Terraform. O outro lado da correcao e rodar "terraform apply" com
-  # "-parallelism" baixo (ex.: -parallelism=3) - reduz o numero de creates
-  # simultaneos e elimina a corrida na raiz.
-  max_retries = 25
+  # Obs.: o antigo "TERRAFORM CRASH" (panic ObjectStatus(0)) NAO era corrida
+  # de eventual consistency. Era o 403 da SCP do AWS Academy em
+  # s3:GetBucketObjectLockConfiguration, lido pelo aws_s3_bucket. Retry nao
+  # resolve deny explicito - por isso os buckets agora sao criados via CLI
+  # (veja o comentario no topo de s3.tf).
 }

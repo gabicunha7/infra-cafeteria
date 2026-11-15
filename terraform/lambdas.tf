@@ -90,6 +90,14 @@ resource "aws_lambda_function" "extracao" {
   timeout          = 120
   memory_size      = 256
 
+  # s3_utils.encontrar_bucket_raw() usa BUCKET_RAW antes de procurar por nome,
+  # assim a lambda grava sempre no raw deste stack (e dispara o Glue via S3).
+  environment {
+    variables = {
+      BUCKET_RAW = terraform_data.s3_bucket["raw"].output.name
+    }
+  }
+
   tags = {
     Name = "${var.project_name}-${replace(each.key, "_", "-")}"
   }

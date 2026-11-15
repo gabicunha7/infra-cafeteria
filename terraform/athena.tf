@@ -1,11 +1,11 @@
 locals {
-  athena_results_bucket = aws_s3_bucket.data["client"].bucket
+  athena_results_bucket = terraform_data.s3_bucket["client"].output.name
   athena_results_prefix = "athena-results/"
 }
 
 # limpa resultados query apos 7 dias, dentro do prefixo do athena
 resource "aws_s3_bucket_lifecycle_configuration" "athena_results" {
-  bucket = aws_s3_bucket.data["client"].id
+  bucket = local.athena_results_bucket
 
   rule {
     id     = "expire-athena-query-results"
@@ -23,6 +23,10 @@ resource "aws_s3_bucket_lifecycle_configuration" "athena_results" {
 
 resource "aws_athena_workgroup" "cafeteria" {
   name = "${var.project_name}-workgroup"
+
+  # Sem isso o destroy falha com "WorkGroup ... is not empty" assim que alguem
+  # roda uma query (o historico/named queries ficam no workgroup).
+  force_destroy = true
 
   configuration {
     enforce_workgroup_configuration    = true
