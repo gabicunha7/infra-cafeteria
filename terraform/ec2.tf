@@ -7,6 +7,10 @@ resource "aws_instance" "front_a" {
   key_name                    = var.key_name
   associate_public_ip_address = true
 
+  # O Grafana roda aqui e o plugin do Athena usa as credenciais da instancia
+  # (LabRole).
+  iam_instance_profile = data.aws_iam_instance_profile.lab.name
+
   root_block_device {
     volume_size = 10
     volume_type = "gp3"

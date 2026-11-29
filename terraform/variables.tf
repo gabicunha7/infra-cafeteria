@@ -235,3 +235,27 @@ variable "rabbitmq_management_port" {
   type        = number
   default     = 15672
 }
+
+# Pipeline de dados e dashboards
+variable "dados_repo_path" {
+  description = "Caminho do repositorio Base-de-dados-Grupo-8 (scripts do pipeline enviados ao S3 para os jobs do Glue)"
+  type        = string
+  default     = "../../Base-de-dados-Grupo-8"
+}
+
+variable "pipeline_cron" {
+  description = "Quando o workflow do Glue roda todo dia (UTC). Padrao: 06h17 em Brasilia."
+  type        = string
+  default     = "cron(17 9 * * ? *)"
+}
+
+variable "grafana_allowed_cidr" {
+  description = "CIDR autorizado a abrir o Grafana (porta 3000 do front-a). Restrinja ao seu IP fora da apresentacao."
+  type        = string
+  default     = "0.0.0.0/0"
+
+  validation {
+    condition     = can(cidrhost(var.grafana_allowed_cidr, 0))
+    error_message = "grafana_allowed_cidr precisa ser um bloco CIDR valido."
+  }
+}

@@ -52,6 +52,14 @@ resource "aws_security_group" "front" {
     cidr_blocks = [var.vpc_cidr]
   }
 
+  ingress {
+    description = "Grafana (dashboards da gerencia e de monitoramento, so no front-a)"
+    from_port   = 3000
+    to_port     = 3000
+    protocol    = "tcp"
+    cidr_blocks = [var.grafana_allowed_cidr]
+  }
+
   egress {
     from_port   = 0
     to_port     = 0
@@ -138,6 +146,22 @@ resource "aws_security_group" "db" {
     to_port         = var.db_port
     protocol        = "tcp"
     security_groups = [aws_security_group.backend.id]
+  }
+
+  ingress {
+    description     = "Banco de dados vindo do Grafana (front-a, dashboard de monitoramento)"
+    from_port       = var.db_port
+    to_port         = var.db_port
+    protocol        = "tcp"
+    security_groups = [aws_security_group.front.id]
+  }
+
+  ingress {
+    description     = "Banco de dados vindo do job tratar_gold do Glue"
+    from_port       = var.db_port
+    to_port         = var.db_port
+    protocol        = "tcp"
+    security_groups = [aws_security_group.glue.id]
   }
 
   ingress {

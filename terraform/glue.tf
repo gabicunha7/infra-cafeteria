@@ -15,6 +15,12 @@ resource "aws_glue_crawler" "data_lake" {
 
   s3_target {
     path = "s3://${each.value.bucket}/"
+    # scripts dos jobs, resultados do Athena e a tabela da dashboard (definida em
+    # pipeline.tf) nao sao dados para o crawler catalogar
+    exclusions = lookup({
+      raw    = ["glue-scripts/**"]
+      client = ["athena-results/**", "gold/dashboard_gerencia/**"]
+    }, each.key, [])
   }
 
   tags = {
