@@ -1,0 +1,12 @@
+# Terraform: state e cache local (o state tem as senhas geradas)
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+
+# Ansible: inventario gerado (tem as senhas) e saidas do terraform
+ansible/inventories/production.ini
+ansible/tf_outputs.json
+
+# Python
+__pycache__/
