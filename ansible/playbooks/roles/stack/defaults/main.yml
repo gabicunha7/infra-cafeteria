@@ -33,6 +33,12 @@ back_s3_bucket: "{{ s3_bucket_raw | default('', true) }}"
 back_aws_region: "us-east-1"
 back_db_password: "{{ lookup('env', 'BACK_DB_PASSWORD') | default('', true) }}"
 
+# --- Redis (cache do backend) ---
+# Servico "redis" no mesmo stack/rede do back; o back conecta via
+# SPRING_DATA_REDIS_HOST=redis. Nao e' publicado para fora do swarm.
+redis_image: redis:7-alpine
+redis_maxmemory: 256mb
+
 # --- Monitoramento (kento-cafe-notifications) ---
 # ATENCAO: confirme o usuario do Docker Hub usado pelo CI do repo
 # (secrets.DOCKERHUB_USERNAME) - a imagem e <usuario>/mensageria-kento-cafe:latest.

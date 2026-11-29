@@ -1,0 +1,70 @@
+---
+- name: Garantir que a senha do admin do Grafana foi fornecida (nao fica hardcoded no repo)
+  ansible.builtin.assert:
+    that:
+      - grafana_admin_pass | length > 0
+    fail_msg: >-
+      grafana_admin_pass esta vazio. Exporte GRAFANA_ADMIN_PASS antes de rodar
+      o playbook (export GRAFANA_ADMIN_PASS='...') ou passe -e grafana_admin_pass=...
+
+- name: Garantir que as variaveis do Athena vieram do inventario
+  ansible.builtin.assert:
+    that:
+      - aws_region is defined
+      - athena_database is defined
+      - athena_workgroup is defined
+      - athena_output_location is defined
+    fail_msg: >-
+      Variaveis do Athena ausentes. Rode terraform apply e gere o inventario de
+      novo com gen_inventory.py.
+
+- name: Criar diretorios do Grafana
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ grafana_remote_dir }}"
+    - "{{ grafana_remote_dir }}/provisioning/datasources"
+
+- name: Gerar o docker-compose.yml do Grafana
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ grafana_remote_dir }}/docker-compose.yml"
+    mode: "0644"
+
+- name: Provisionar o datasource Athena
+  ansible.builtin.template:
+    src: athena-datasource.yml.j2
+    dest: "{{ grafana_remote_dir }}/provisioning/datasources/athena.yml"
+    mode: "0644"
+  register: grafana_datasource
+
+- name: Gerar o .env com as credenciais do admin (legivel so pelo root)
+  ansible.builtin.copy:
+    dest: "{{ grafana_remote_dir }}/.env"
+    mode: "0600"
+    content: |
+      GF_SECURITY_ADMIN_USER={{ grafana_admin_user }}
+      GF_SECURITY_ADMIN_PASSWORD={{ grafana_admin_pass }}
+  no_log: true
+
+- name: Subir o Grafana
+  community.docker.docker_compose_v2:
+    project_src: "{{ grafana_remote_dir }}"
+    project_name: grafana
+    state: present
+    recreate: "{{ 'always' if grafana_datasource.changed else 'auto' }}"
+
+- name: Aguardar o Grafana responder em /api/health
+  ansible.builtin.uri:
+    url: "http://localhost:{{ grafana_port }}/api/health"
+    status_code: 200
+  register: grafana_health
+  until: grafana_health.status == 200
+  retries: 30
+  delay: 5
+
+- name: Mostrar a URL do Grafana
+  ansible.builtin.debug:
+    msg: "Grafana no ar: http://{{ ansible_host }}:{{ grafana_port }} (usuario {{ grafana_admin_user }})"

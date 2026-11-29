@@ -102,3 +102,20 @@ output "messaging_private_ip" {
   description = "IP privado da instancia de mensageria (RabbitMQ) - AMQP em 5672, painel de management em 15672"
   value       = aws_instance.messaging_b.private_ip
 }
+
+
+# Grafana
+output "grafana_public_ip" {
+  description = "IP publico da instancia do Grafana"
+  value       = aws_instance.grafana.public_ip
+}
+
+output "grafana_url" {
+  description = "URL do Grafana na web"
+  value       = "http://${aws_instance.grafana.public_ip}:${var.grafana_port}"
+}
+
+output "aws_region" {
+  description = "Regiao AWS (usada pelo datasource Athena do Grafana)"
+  value       = var.region
+}

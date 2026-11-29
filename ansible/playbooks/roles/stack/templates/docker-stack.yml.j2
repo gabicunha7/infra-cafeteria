@@ -36,6 +36,10 @@ services:
       SPRING_DATASOURCE_PASSWORD: "{{ back_db_password }}"
       AWS_S3_BUCKET_BRONZE: "{{ back_s3_bucket }}"
       AWS_REGION: "{{ back_aws_region }}"
+      # Cache do Spring (spring.cache.type=redis). O nome "redis" e' o servico
+      # abaixo, resolvido pelo DNS da rede overlay do swarm.
+      SPRING_DATA_REDIS_HOST: "redis"
+      SPRING_DATA_REDIS_PORT: "6379"
     ports:
       - target: 8080
         published: 8080
@@ -56,6 +60,21 @@ services:
         parallelism: 1
         order: start-first
         failure_action: rollback
+
+  redis:
+    image: "{{ redis_image }}"
+    # Apenas cache: sem persistencia em disco e com limite de memoria.
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "{{ redis_maxmemory }}", "--maxmemory-policy", "allkeys-lru"]
+    networks:
+      - cafeteria_net
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.role == backend
+      restart_policy:
+        condition: any
+        delay: 5s
 
   monitoramento:
     image: "{{ monitoramento_image }}"

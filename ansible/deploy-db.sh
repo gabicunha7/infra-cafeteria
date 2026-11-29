@@ -2,6 +2,9 @@
 set -e
 cd "$(dirname "$0")"
 
+# BACK_DB_PASSWORD: senha do usuario "developer" (schema cafeteria, usado pelo back).
+# Tem que ser a mesma usada depois no deploy-stack.sh.
+: "${BACK_DB_PASSWORD:?defina BACK_DB_PASSWORD antes de rodar este script}"
 # MONITOR_DB_PASSWORD: senha do usuario "monitor" (schema do monitoramento).
 : "${MONITOR_DB_PASSWORD:?defina MONITOR_DB_PASSWORD antes de rodar este script}"
 

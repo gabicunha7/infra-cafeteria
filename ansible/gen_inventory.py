@@ -93,6 +93,35 @@ else:
         file=sys.stderr,
     )
 
+# A instancia do Grafana e' publica (SSH direto, sem ProxyCommand) e tambem
+# opcional: sem o output 'grafana_public_ip' o grupo [grafana] fica de fora.
+# As variaveis do Athena vao em [grafana:vars] para a role provisionar o
+# datasource apontando para o catalogo do Glue e o bucket client.
+grafana_ip = val("grafana_public_ip", required=False)
+if grafana_ip:
+    athena_db = val("glue_database_name", required=False)
+    athena_wg = val("athena_workgroup_name", required=False)
+    athena_out = val("athena_results_location", required=False)
+    region = val("aws_region", required=False)
+    grafana_vars = [
+        f"aws_region={region}" if region else None,
+        f"athena_database={athena_db}" if athena_db else None,
+        f"athena_workgroup={athena_wg}" if athena_wg else None,
+        f"athena_output_location={athena_out}" if athena_out else None,
+    ]
+    grafana_vars = [v for v in grafana_vars if v]
+    grafana_block = (
+        f"[grafana]\ngrafana-a ansible_host={grafana_ip}\n\n"
+        "[grafana:vars]\n" + "\n".join(grafana_vars) + "\n\n"
+    )
+else:
+    grafana_block = ""
+    print(
+        "[gen_inventory] AVISO: output 'grafana_public_ip' ausente - rode "
+        "'terraform apply' para criar/registrar a instancia do Grafana.",
+        file=sys.stderr,
+    )
+
 extra_vars_lines = []
 if backend_alb_dns:
     extra_vars_lines.append(f"backend_alb_dns={backend_alb_dns}")
@@ -145,7 +174,7 @@ backend-b ansible_host={val("backend_b_private_ip")} swarm_addr={val("backend_b_
 [db]
 db-a ansible_host={val("db_private_ip")}
 
-{messaging_block}[private:children]
+{messaging_block}{grafana_block}[private:children]
 {private_children}
 
 [all:vars]

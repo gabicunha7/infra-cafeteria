@@ -167,6 +167,32 @@
   tags: reset-schema
 
 # ---------------------------------------------------------------------------
+# Usuario da aplicacao ("developer") no schema "cafeteria". O .sql do backend
+# traz o CREATE USER/GRANT comentado, entao criamos aqui. Idempotente e SEM a
+# tag reset-schema: roda sempre, inclusive com --skip-tags reset-schema, e o
+# ALTER USER mantem a senha sincronizada com BACK_DB_PASSWORD.
+# ---------------------------------------------------------------------------
+- name: Garantir que a senha do usuario da aplicacao foi fornecida
+  ansible.builtin.assert:
+    that:
+      - app_db_password | length > 0
+    fail_msg: >-
+      app_db_password esta vazio. Exporte BACK_DB_PASSWORD antes de
+      rodar o playbook ou passe -e app_db_password=...
+
+- name: Criar usuario da aplicacao e dar acesso ao schema (idempotente)
+  ansible.builtin.command:
+    cmd: mysql -u root
+    stdin: |
+      CREATE DATABASE IF NOT EXISTS `{{ app_db_name }}`;
+      CREATE USER IF NOT EXISTS '{{ app_db_user }}'@'%' IDENTIFIED BY '{{ app_db_password }}';
+      ALTER USER '{{ app_db_user }}'@'%' IDENTIFIED BY '{{ app_db_password }}';
+      GRANT ALL PRIVILEGES ON `{{ app_db_name }}`.* TO '{{ app_db_user }}'@'%';
+      FLUSH PRIVILEGES;
+  changed_when: true
+  no_log: true
+
+# ---------------------------------------------------------------------------
 # Banco do microsservico "monitoramento" (kento-cafe-notifications).
 # Schema separado do "cafeteria" e usuario proprio, so com acesso a ele.
 # As tabelas sao criadas pelo Flyway quando o app sobe. Tudo idempotente e

@@ -5,7 +5,7 @@ Infraestrutura da KentoCafe (PI Grupo 8) na AWS, pensada para o **AWS Academy Le
 | Pasta | Para que serve |
 |---|---|
 | `terraform/` | Cria a rede, as instâncias, os load balancers e o data lake (S3, Lambdas, Glue, Athena) |
-| `ansible/` | Configura as instâncias e sobe a aplicação (MySQL, RabbitMQ, Docker Swarm, stack front/back) |
+| `ansible/` | Configura as instâncias e sobe a aplicação (MySQL, RabbitMQ, Docker Swarm, stack front/back/Redis, Grafana) |
 | `localstack/` | Ambiente local de testes com LocalStack (veja `localstack/README.md`) |
 | `shell-script/` | Scripts avulsos via AWS CLI (não fazem parte do fluxo abaixo) |
 
@@ -28,23 +28,25 @@ aws lambda invoke --function-name cafeteria-extrair-openmeteo saida-clima.json
 
 # 3. aplicação (WSL/Linux)
 terraform -chdir=terraform output -json | python3 ansible/gen_inventory.py > ansible/inventories/production.ini
-export BACK_DB_PASSWORD='...' MONITOR_DB_PASSWORD='...' RABBITMQ_PASS='...'
+export BACK_DB_PASSWORD='...' MONITOR_DB_PASSWORD='...' RABBITMQ_PASS='...' GRAFANA_ADMIN_PASS='...'
 ./ansible/deploy-db.sh
 ./ansible/deploy-rabbitmq.sh
 ./ansible/deploy-swarm.sh
-./ansible/deploy-stack.sh
+./ansible/deploy-stack.sh        # front + back + Redis + monitoramento
 ./ansible/verify-messaging.sh
+./ansible/deploy-grafana.sh
 
-# 4. endereço da aplicação
+# 4. endereços da aplicação e do Grafana
 terraform -chdir=terraform output -raw alb_public_dns
+terraform -chdir=terraform output -raw grafana_url
 ```
 
 ## O que o Terraform cria
 
 | Arquivo (`terraform/`) | Recursos |
 |---|---|
-| `vpc.tf`, `security_groups.tf` | VPC `10.0.0.0/20` em 2 AZs, subnets públicas (front) e privadas (backend, db, mensageria), security groups |
-| `ec2.tf`, `efs.tf`, `alb.tf` | 2 fronts, 2 backends, 1 MySQL (com volume EBS de dados separado), 1 RabbitMQ, EFS, ALB público e ALB interno |
+| `vpc.tf`, `security_groups.tf` | VPC `10.0.0.0/20` em 2 AZs, subnets públicas (front, Grafana) e privadas (backend, db, mensageria), security groups (o do Grafana libera a porta 3000 para a internet) |
+| `ec2.tf`, `efs.tf`, `alb.tf` | 2 fronts, 2 backends, 1 MySQL (com volume EBS de dados separado), 1 RabbitMQ, 1 Grafana (pública, com a LabRole para ler o Athena), EFS, ALB público e ALB interno |
 | `monitoring.tf` | Alarme do CloudWatch para o disco do MySQL + tópico SNS com e-mail |
 | `s3.tf` | Buckets `raw` (bronze), `trusted` (silver) e `client` (gold), criados pela AWS CLI (veja abaixo) |
 | `lambdas.tf` | Lambdas `extrair-feriados` (BrasilAPI) e `extrair-openmeteo` (clima), com o código baixado do repo [Base-de-dados-Grupo-8](https://github.com/santanalucasrod/Base-de-dados-Grupo-8) |
@@ -206,6 +208,7 @@ Rode a partir do WSL/Linux, na raiz do repositório.
    export BACK_DB_PASSWORD='...'     # usuário "developer" do banco da app
    export MONITOR_DB_PASSWORD='...'  # usuário "monitor" do schema de monitoramento
    export RABBITMQ_PASS='...'        # RABBITMQ_USER é opcional (padrão: kento)
+   export GRAFANA_ADMIN_PASS='...'   # admin do Grafana; GRAFANA_ADMIN_USER é opcional (padrão: admin)
    ```
 
 4. **Rodar os deploys nesta ordem** (cada script entra na própria pasta, então pode ser chamado da raiz):
@@ -214,15 +217,30 @@ Rode a partir do WSL/Linux, na raiz do repositório.
    ./ansible/deploy-db.sh          # MySQL (volume EBS) + schema + CloudWatch Agent
    ./ansible/deploy-rabbitmq.sh    # RabbitMQ na instância de mensageria
    ./ansible/deploy-swarm.sh       # Docker + cluster Swarm (fronts e backends)
-   ./ansible/deploy-stack.sh       # stack do front, back e monitoramento no Swarm
+   ./ansible/deploy-stack.sh       # stack do front, back, Redis e monitoramento no Swarm
    ./ansible/verify-messaging.sh   # confere a conexão dos serviços com o RabbitMQ
+   ./ansible/deploy-grafana.sh     # Grafana (Docker) com o datasource do Athena
    ```
+
+   O **Redis** é o cache do backend. Ele sobe como serviço `redis` dentro do próprio stack
+   (`deploy-stack.sh`), na mesma rede do back, que conecta via `SPRING_DATA_REDIS_HOST=redis`.
+   Ele não é publicado para fora do Swarm. Imagem e limite de memória ficam em
+   `ansible/playbooks/roles/stack/defaults/main.yml` (`redis_image`, `redis_maxmemory`).
 
 5. **Acessar a aplicação** pelo DNS do ALB público:
 
    ```bash
    terraform -chdir=terraform output -raw alb_public_dns
    ```
+
+6. **Acessar o Grafana** (usuário `admin`, ou o `GRAFANA_ADMIN_USER`, com a senha do `GRAFANA_ADMIN_PASS`):
+
+   ```bash
+   terraform -chdir=terraform output -raw grafana_url
+   ```
+
+   O datasource do Athena já vem configurado (workgroup e database do data lake, credenciais
+   da LabRole pela instância).
 
 ## Comandos do pipeline de dados (Glue)
 
@@ -364,6 +382,18 @@ garantir que as 4 tabelas estejam no catálogo. Tabelas cujos arquivos sumiram s
 - **Mudar os horários das extrações:** altere `cron_extracao_clima` / `cron_extracao_feriados` no `terraform/terraform.tfvars` e rode `terraform -chdir=terraform apply`.
 - **Atualizar o código das lambdas ou dos jobs:** faça push no repo de dados e rode `terraform -chdir=terraform apply`. Ele baixa a versão de `dados_ref` (padrão `main`) e só atualiza o que mudou.
 - **Rodar um tratamento manualmente:** `aws glue start-job-run --job-name cafeteria-tratar-clima`.
+
+### Ambiente que já estava no ar (só adicionar Redis e Grafana)
+
+Se a infraestrutura já existia antes do Redis e do Grafana, não precisa refazer tudo:
+
+```bash
+terraform -chdir=terraform apply      # cria só a instância e o security group do Grafana
+terraform -chdir=terraform output -json | python3 ansible/gen_inventory.py > ansible/inventories/production.ini
+export BACK_DB_PASSWORD='...' GRAFANA_ADMIN_PASS='...'
+./ansible/deploy-stack.sh             # sobe o serviço redis e aplica a variável no back
+./ansible/deploy-grafana.sh
+```
 
 ## Destruir
 
