@@ -97,6 +97,21 @@ else:
         file=sys.stderr,
     )
 
+# Pipeline de dados e Grafana (terraform/pipeline.tf): nomes de recursos e as
+# senhas geradas pelo terraform. Opcionais: sem eles so a role grafana/db_usuarios
+# falha (com mensagem clara), o resto do deploy segue normal.
+for chave in ("aws_region", "glue_database", "athena_workgroup",
+              "grafana_admin_password", "grafana_db_password", "pipeline_db_password"):
+    valor = val(chave, required=False)
+    if valor:
+        extra_vars_lines.append(f"{chave}={valor}")
+    else:
+        print(
+            f"[gen_inventory] AVISO: output '{chave}' ausente - rode 'terraform apply' "
+            "para criar o pipeline e o Grafana (deploy-grafana.sh precisa dele).",
+            file=sys.stderr,
+        )
+
 extra_vars_block = ("\n".join(extra_vars_lines) + "\n") if extra_vars_lines else ""
 
 # Observacao sobre o grupo/host [db]: o host e chamado "db-a" (nao "db") de

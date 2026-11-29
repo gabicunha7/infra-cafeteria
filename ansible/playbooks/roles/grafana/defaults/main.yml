@@ -1,0 +1,18 @@
+---
+grafana_imagem: grafana/grafana-oss:11.3.0
+grafana_dir: /opt/grafana
+
+# Dashboards versionadas no repositorio Base-de-dados-Grupo-8 (pasta irma desta)
+grafana_dashboards_src: "{{ playbook_dir }}/../../../Base-de-dados-Grupo-8/grafana"
+grafana_dashboards:
+  - dashboard_cliente_aws.json
+  - dashboard_administrador.json
+
+# uids fixos dos data sources: as dashboards provisionadas apontam para eles
+grafana_uid_athena: athena-kentocafe
+grafana_uid_mysql: mysql-kentocafe
+
+# Vem do inventario (gen_inventory.py, a partir dos outputs do terraform)
+aws_region: us-east-1
+glue_database: cafeteria_catalog
+athena_workgroup: cafeteria-workgroup

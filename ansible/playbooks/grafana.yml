@@ -1,0 +1,18 @@
+---
+# Sobe o Grafana com as duas dashboards do Kento Cafe:
+#   - gerencia (Athena -> tabela dashboard_gerencia, gerada pelo pipeline do Glue)
+#   - monitoramento (MySQL da aplicacao, usuario somente leitura "grafana")
+# Rode depois do deploy-db.sh (banco criado) e do terraform apply.
+
+- name: Usuarios somente leitura no MySQL (Grafana e job tratar_gold)
+  hosts: db
+  become: true
+  roles:
+    - db_usuarios
+
+- name: Grafana no front-a
+  hosts: front[0]
+  become: true
+  roles:
+    - docker
+    - grafana

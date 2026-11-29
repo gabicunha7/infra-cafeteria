@@ -1,0 +1,98 @@
+---
+# Grafana em container no front-a, ja com:
+#   - plugin do Athena (instalado na subida do container)
+#   - data sources Athena e MySQL (provisioning)
+#   - dashboards da gerencia (AWS) e de monitoramento (provisioning)
+# Usa a rede do host para o plugin do Athena alcancar as credenciais da
+# instancia (LabRole) e para publicar a porta 3000 sem NAT do Docker.
+
+- name: Garantir as senhas vindas do inventario
+  ansible.builtin.assert:
+    that:
+      - grafana_admin_password is defined and grafana_admin_password | length > 0
+      - grafana_db_password is defined and grafana_db_password | length > 0
+    fail_msg: >-
+      Senhas do Grafana ausentes. Rode o terraform apply e gere o inventario de
+      novo (terraform output -json | python3 ../ansible/gen_inventory.py).
+
+- name: Criar as pastas do Grafana
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ grafana_dir }}/provisioning/datasources"
+    - "{{ grafana_dir }}/provisioning/dashboards"
+    - "{{ grafana_dir }}/provisioning/plugins"
+    - "{{ grafana_dir }}/provisioning/alerting"
+    - "{{ grafana_dir }}/dashboards"
+
+- name: Data sources (Athena e MySQL)
+  ansible.builtin.template:
+    src: datasources.yml.j2
+    dest: "{{ grafana_dir }}/provisioning/datasources/kentocafe.yml"
+    mode: "0644"
+  notify: Reiniciar grafana
+
+- name: Provedor das dashboards
+  ansible.builtin.template:
+    src: dashboards.yml.j2
+    dest: "{{ grafana_dir }}/provisioning/dashboards/kentocafe.yml"
+    mode: "0644"
+  notify: Reiniciar grafana
+
+- name: Copiar as dashboards do repositorio Base-de-dados-Grupo-8
+  ansible.builtin.copy:
+    src: "{{ grafana_dashboards_src }}/{{ item }}"
+    dest: "{{ grafana_dir }}/dashboards/{{ item }}"
+    mode: "0644"
+  loop: "{{ grafana_dashboards }}"
+
+# Os JSONs foram exportados com ${DS_ATHENA}/${DS_KENTOCAFE} (para importar
+# manualmente). No provisioning eles precisam do uid fixo dos data sources.
+- name: Apontar as dashboards para os data sources provisionados
+  ansible.builtin.replace:
+    path: "{{ grafana_dir }}/dashboards/{{ item.0 }}"
+    regexp: "{{ item.1.de | regex_escape }}"
+    replace: "{{ item.1.para }}"
+  loop: "{{ grafana_dashboards | product([
+             {'de': '${DS_ATHENA}', 'para': grafana_uid_athena},
+             {'de': '${DS_KENTOCAFE}', 'para': grafana_uid_mysql}]) | list }}"
+  loop_control:
+    label: "{{ item.0 }}: {{ item.1.de }}"
+
+- name: Subir o container do Grafana (com o plugin do Athena)
+  community.docker.docker_container:
+    name: grafana
+    image: "{{ grafana_imagem }}"
+    state: started
+    restart_policy: unless-stopped
+    network_mode: host
+    env:
+      GF_INSTALL_PLUGINS: grafana-athena-datasource
+      GF_SECURITY_ADMIN_PASSWORD: "{{ grafana_admin_password }}"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/dashboard_cliente_aws.json
+      AWS_REGION: "{{ aws_region }}"
+      AWS_DEFAULT_REGION: "{{ aws_region }}"
+    volumes:
+      - "{{ grafana_dir }}/provisioning:/etc/grafana/provisioning:ro"
+      - "{{ grafana_dir }}/dashboards:/var/lib/grafana/dashboards:ro"
+      - grafana-dados:/var/lib/grafana
+  no_log: true
+
+- name: Aplicar mudancas de configuracao (reinicia o Grafana se algo mudou)
+  ansible.builtin.meta: flush_handlers
+
+# curl em vez do modulo uri (ver comentario na role db sobre o bug do Ansible com Python 3.12)
+- name: Esperar o Grafana responder
+  ansible.builtin.command: curl -fsS http://localhost:3000/api/health
+  register: grafana_health
+  retries: 30
+  delay: 5
+  until: grafana_health.rc == 0
+  changed_when: false
+
+- name: Endereco do Grafana
+  ansible.builtin.debug:
+    msg: "Grafana no ar: http://{{ ansible_host }}:3000 (usuario admin; senha: terraform output -raw grafana_admin_password)"

@@ -1,0 +1,27 @@
+# Gerado pelo Ansible (role grafana). Nao edite no servidor.
+apiVersion: 1
+
+datasources:
+  - name: Athena (cafeteria_catalog)
+    uid: {{ grafana_uid_athena }}
+    type: grafana-athena-datasource
+    isDefault: true
+    editable: false
+    jsonData:
+      authType: default          # credenciais da instancia (LabRole)
+      defaultRegion: {{ aws_region }}
+      catalog: AwsDataCatalog
+      database: {{ glue_database }}
+      workgroup: {{ athena_workgroup }}
+
+  - name: MySQL Kento Café
+    uid: {{ grafana_uid_mysql }}
+    type: mysql
+    editable: false
+    url: {{ hostvars[groups['db'][0]].ansible_host }}:3306
+    user: grafana
+    jsonData:
+      database: cafeteria
+      timezone: "-03:00"
+    secureJsonData:
+      password: {{ grafana_db_password }}

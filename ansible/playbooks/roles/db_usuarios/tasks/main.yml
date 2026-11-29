@@ -1,0 +1,31 @@
+---
+# Usuarios so de leitura, separados do "developer" do back:
+#   grafana  -> dashboard de monitoramento (data source MySQL do Grafana)
+#   pipeline -> job tratar_gold do Glue (le os pedidos para montar o gold)
+# As senhas vem do terraform (random_password) pelo gen_inventory.py.
+# Nao mexe no schema: pode rodar quantas vezes quiser.
+
+- name: Garantir que as senhas vieram do inventario
+  ansible.builtin.assert:
+    that:
+      - grafana_db_password is defined and grafana_db_password | length > 0
+      - pipeline_db_password is defined and pipeline_db_password | length > 0
+    fail_msg: >-
+      Senhas dos usuarios de leitura ausentes. Rode o terraform apply e gere o
+      inventario de novo (terraform output -json | python3 ../ansible/gen_inventory.py).
+
+- name: Criar/atualizar os usuarios grafana e pipeline (SELECT no schema cafeteria)
+  ansible.builtin.shell: |
+    mysql -u root <<'SQL'
+    CREATE USER IF NOT EXISTS 'grafana'@'%' IDENTIFIED BY '{{ grafana_db_password }}';
+    ALTER USER 'grafana'@'%' IDENTIFIED BY '{{ grafana_db_password }}';
+    GRANT SELECT ON cafeteria.* TO 'grafana'@'%';
+    CREATE USER IF NOT EXISTS 'pipeline'@'%' IDENTIFIED BY '{{ pipeline_db_password }}';
+    ALTER USER 'pipeline'@'%' IDENTIFIED BY '{{ pipeline_db_password }}';
+    GRANT SELECT ON cafeteria.* TO 'pipeline'@'%';
+    FLUSH PRIVILEGES;
+    SQL
+  args:
+    executable: /bin/bash
+  changed_when: true
+  no_log: true
