@@ -4,5 +4,4 @@ terraform.tfvars
 outputs.json
 .terraform/*
 *.tfplan
-# .terraform.lock.hcl fica versionado de proposito - garante que todo mundo
-# (e o CI) use exatamente as mesmas versoes de provider.
+.terraform.tfstate.lock.info

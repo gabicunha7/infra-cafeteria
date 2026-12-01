@@ -1,0 +1,21 @@
+services:
+  grafana:
+    image: {{ grafana_image }}
+    container_name: {{ grafana_container_name }}
+    restart: unless-stopped
+    ports:
+      - "{{ grafana_port }}:3000"
+    env_file:
+      - .env
+    environment:
+      GF_INSTALL_PLUGINS: {{ grafana_plugins }}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # Libera a auth "default"/"ec2_iam_role" dos plugins AWS (credenciais da LabRole)
+      GF_AWS_ALLOWED_AUTH_PROVIDERS: default,ec2_iam_role
+      AWS_REGION: {{ aws_region }}
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./provisioning:/etc/grafana/provisioning
+
+volumes:
+  grafana_data:

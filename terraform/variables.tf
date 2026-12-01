@@ -241,3 +241,15 @@ variable "python_cmd" {
   type        = string
   default     = "python"
 }
+
+variable "grafana_instance_type" {
+  description = "Tipo da instancia do Grafana"
+  type        = string
+  default     = "t3.small"
+}
+
+variable "grafana_port" {
+  description = "Porta web do Grafana (aberta para a internet no SG grafana)"
+  type        = number
+  default     = 3000
+}

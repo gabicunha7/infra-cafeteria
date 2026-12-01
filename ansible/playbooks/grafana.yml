@@ -1,0 +1,8 @@
+---
+- name: Provisiona o Grafana (dashboards do data lake via Athena) na instancia publica grafana
+  hosts: grafana
+  become: true
+
+  roles:
+    - docker
+    - grafana

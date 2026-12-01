@@ -1,0 +1,18 @@
+---
+grafana_image: grafana/grafana-oss:11.3.0
+grafana_container_name: grafana
+grafana_remote_dir: /opt/grafana
+grafana_port: 3000
+
+# Plugin do Athena: le as tabelas que os crawlers do Glue catalogam nos
+# buckets (raw, trusted, client). Auth "default" = cadeia padrao da AWS, que
+# na EC2 pega as credenciais da LabRole pelo IMDS.
+grafana_plugins: grafana-athena-datasource
+
+# Vem do inventario (gen_inventory.py, a partir dos outputs do terraform).
+# aws_region, athena_database, athena_workgroup, athena_output_location
+
+# Credenciais: nunca ficam no repo. Exporte GRAFANA_ADMIN_PASS (e
+# opcionalmente GRAFANA_ADMIN_USER) no ambiente de quem roda o ansible-playbook.
+grafana_admin_user: "{{ lookup('env', 'GRAFANA_ADMIN_USER') | default('admin', true) }}"
+grafana_admin_pass: "{{ lookup('env', 'GRAFANA_ADMIN_PASS') | default('', true) }}"

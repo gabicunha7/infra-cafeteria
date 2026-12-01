@@ -124,3 +124,33 @@ resource "aws_instance" "messaging_b" {
   }
   tags = { Name = "${var.project_name}-messaging-b" }
 }
+
+
+# Instancia publica do Grafana: dashboards dos dados do data lake (bucket
+# client) consultados via Athena/Glue.
+resource "aws_instance" "grafana" {
+  ami                         = var.ami_id
+  instance_type               = var.grafana_instance_type
+  subnet_id                   = aws_subnet.public_front_a.id
+  vpc_security_group_ids      = [aws_security_group.grafana.id]
+  key_name                    = var.key_name
+  associate_public_ip_address = true
+  # Perfil do Learner Lab (LabRole): da ao Grafana credenciais para Athena,
+  # Glue e S3 pela cadeia padrao da AWS, sem chave fixa.
+  iam_instance_profile        = data.aws_iam_instance_profile.lab.name
+
+  # Hop limit 2: o Grafana roda em container Docker e precisa de um salto a
+  # mais para alcancar o IMDSv2 e pegar as credenciais da LabRole.
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 2
+  }
+
+  root_block_device {
+    volume_size = 10
+    volume_type = "gp3"
+  }
+
+  tags = { Name = "${var.project_name}-grafana" }
+}
