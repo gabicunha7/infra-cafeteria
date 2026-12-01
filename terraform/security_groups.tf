@@ -141,6 +141,14 @@ resource "aws_security_group" "db" {
   }
 
   ingress {
+    description     = "Banco de dados vindo do job tratar_gold do Glue"
+    from_port       = var.db_port
+    to_port         = var.db_port
+    protocol        = "tcp"
+    security_groups = [aws_security_group.glue.id]
+  }
+
+  ingress {
     description = "SSH (apenas da VPC)"
     from_port   = 22
     to_port     = 22

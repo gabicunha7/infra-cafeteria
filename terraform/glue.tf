@@ -15,6 +15,10 @@ resource "aws_glue_crawler" "data_lake" {
 
   s3_target {
     path = "s3://${each.value.output.name}/"
+    # No client, a gold tem tabela fixa (glue_gold.tf) e athena-results/ sao
+    # resultados de query: se o crawler catalogasse, brigaria com a tabela
+    # dashboard_gerencia do Terraform.
+    exclusions = each.key == "client" ? ["gold/**", "athena-results/**"] : []
   }
 
   # Trusted (silver): cada pasta em s3://<trusted>/silver/<tabela>/ vira UMA tabela
