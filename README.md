@@ -18,17 +18,15 @@ Para quem já fez antes. Os detalhes de cada passo estão em [Passo a passo](#pa
 ```bash
 # 0. credenciais do Learner Lab em ~/.aws/credentials + terraform/terraform.tfvars criado
 
-# 1. infraestrutura
+# 1. senhas: os exports do passo 3 do Passo a passo
+
+# 2. infraestrutura (inclui os jobs do Glue bronze → silver → gold e a tabela do Athena)
 terraform -chdir=terraform init
+$env:BACK_DB_PASSWORD = "senhabd"
 terraform -chdir=terraform apply
 
-# 2. carga inicial do data lake (dispara Glue + crawler sozinho)
-aws lambda invoke --function-name cafeteria-extrair-feriados  saida-feriados.json
-aws lambda invoke --function-name cafeteria-extrair-openmeteo saida-clima.json
-
-# 3. aplicação (WSL/Linux)
-terraform -chdir=terraform output -json | python3 ansible/gen_inventory.py > ansible/inventories/production.ini
-export BACK_DB_PASSWORD='...' MONITOR_DB_PASSWORD='...' RABBITMQ_PASS='...' GRAFANA_ADMIN_PASS='...'
+# 3. aplicação (WSL/Linux): MySQL com os pedidos, Swarm, stack e Grafana com a dashboard
+python3 ansible/gen_inventory.py -o ansible/inventories/production.ini
 ./ansible/deploy-db.sh
 ./ansible/deploy-rabbitmq.sh
 ./ansible/deploy-swarm.sh
@@ -36,7 +34,11 @@ export BACK_DB_PASSWORD='...' MONITOR_DB_PASSWORD='...' RABBITMQ_PASS='...' GRAF
 ./ansible/verify-messaging.sh
 ./ansible/deploy-grafana.sh
 
-# 4. endereços da aplicação e do Grafana
+# 4. carga inicial do data lake: bronze → silver → gold rodam sozinhos em sequência
+aws lambda invoke --function-name cafeteria-extrair-feriados  saida-feriados.json
+aws lambda invoke --function-name cafeteria-extrair-openmeteo saida-clima.json
+
+# 5. endereços da aplicação e do Grafana
 terraform -chdir=terraform output -raw alb_public_dns
 terraform -chdir=terraform output -raw grafana_url
 ```
@@ -52,6 +54,7 @@ terraform -chdir=terraform output -raw grafana_url
 | `lambdas.tf` | Lambdas `extrair-feriados` (BrasilAPI) e `extrair-openmeteo` (clima), com o código baixado do repo [Base-de-dados-Grupo-8](https://github.com/santanalucasrod/Base-de-dados-Grupo-8) |
 | `agendamentos.tf` | Crons do EventBridge que disparam as lambdas |
 | `glue.tf`, `glue_jobs.tf` | Catálogo do Glue, crawlers e jobs de tratamento bronze → silver |
+| `glue_gold.tf` | Job `tratar-gold` (silver + pedidos do MySQL → gold), conexão do Glue com a VPC e a tabela `dashboard_gerencia` do Athena, lida pelo Grafana |
 | `athena.tf` | Workgroup do Athena (resultados em `client/athena-results/`, expiram em 7 dias) |
 
 ### Pipeline de dados
@@ -67,7 +70,18 @@ EventBridge (cron) ──► lambda extrair-*  ──► s3://<raw>/bronze/{clim
                                                    │ grava s3://<trusted>/silver/<tabela>/*.csv
                                                    ▼ (EventBridge: Glue Job SUCCEEDED)
                                      lambda orquestrar-pipeline ──► crawler do trusted ──► Athena
+                                                   │
+                                                   ▼ glue:StartJobRun
+                       job Glue tratar-gold  (tratar_gold.py, roda dentro da VPC)
+                         lê silver/calendario + silver/clima_diario + pedidos do MySQL
+                                                   │ grava s3://<client>/gold/dashboard_gerencia/dashboard_gerencia.csv
+                                                   ▼
+                       tabela dashboard_gerencia (Athena, sem crawler) ──► Grafana (dashboard da gerência)
 ```
+
+O job gold roda sozinho sempre que um job da silver termina com sucesso (na prática, todo dia
+depois do clima das 06:00), mas só quando as silvers de calendário e de clima diário já existem.
+Ele lê o MySQL com o usuário `developer` (veja [Definir as senhas](#3-definir-as-senhas)).
 
 | Fonte | Agenda (padrão) | Expressão (UTC) | Variável |
 |---|---|---|---|
@@ -132,7 +146,26 @@ python_cmd = "python"   # "python3" no Linux/Mac
 # github_token           = "ghp_..."   # só se o repo de dados ficar privado
 ```
 
-### 3. Subir a infraestrutura
+### 3. Definir as senhas
+
+As senhas não ficam no repo. Defina todas de uma vez, no terminal onde vai rodar o Terraform e o
+Ansible (os passos seguintes usam estas variáveis):
+
+```bash
+export BACK_DB_PASSWORD='...'     # usuário "developer" do banco da app (back e job gold do Glue)
+export MONITOR_DB_PASSWORD='...'  # usuário "monitor" do schema de monitoramento
+export RABBITMQ_PASS='...'        # RABBITMQ_USER é opcional (padrão: kento)
+export GRAFANA_ADMIN_PASS='...'   # admin do Grafana; GRAFANA_ADMIN_USER é opcional (padrão: admin)
+export GRAFANA_DB_PASSWORD='...'  # usuário "grafana" do MySQL (só leitura, dashboard de administração)
+```
+
+O Terraform lê a `BACK_DB_PASSWORD` direto do ambiente e passa para o job gold; não precisa de
+outra variável. Se o Terraform rodar no PowerShell e o Ansible no WSL, defina no PowerShell só
+`$env:BACK_DB_PASSWORD = '...'`.
+
+> A senha do `developer` aparece nos argumentos do job gold no console do Glue e no `terraform.tfstate`.
+
+### 4. Subir a infraestrutura
 
 ```bash
 cd terraform
@@ -160,41 +193,19 @@ Depois do primeiro apply:
 - **Confirme o e-mail do SNS** (assunto "AWS Notification - Subscription Confirmation"), senão o alarme do disco não chega.
 - O alarme do disco está com `db_alert_threshold_percent = 1` para teste. Depois de testar, mude para `90` e rode `terraform -chdir=terraform apply` de novo.
 
-### 4. Carga inicial do data lake
-
-Os crons só disparam no horário agendado (o de feriados, só em janeiro). Para ter
-dados logo após o apply, invoque as lambdas uma vez:
-
-```bash
-aws lambda invoke --function-name cafeteria-extrair-feriados  saida-feriados.json
-aws lambda invoke --function-name cafeteria-extrair-openmeteo saida-clima.json
-```
-
-Cada execução grava um CSV na bronze. Isso dispara o job do Glue e, ao final, o crawler do trusted. Para acompanhar:
-
-```bash
-aws glue get-job-runs --job-name cafeteria-tratar-clima    --max-items 1
-aws glue get-job-runs --job-name cafeteria-tratar-feriados --max-items 1
-aws logs tail /aws/lambda/cafeteria-orquestrar-pipeline --since 15m
-```
-
-Quando os jobs ficarem `SUCCEEDED`, os arquivos aparecem em `s3://<trusted>/silver/`, uma pasta por
-tabela: `clima_horario/`, `clima_diario/`, `feriados/` e `calendario/` (no Athena, cada tabela é uma pasta). As tabelas ficam consultáveis no Athena (workgroup
-`cafeteria-workgroup`, database `cafeteria_catalog`).
-
-Para acompanhar, refazer ou diagnosticar cada etapa, veja [Comandos do pipeline de dados (Glue)](#comandos-do-pipeline-de-dados-glue).
-
 ### 5. Configurar as instâncias e subir a aplicação (Ansible)
 
-Rode a partir do WSL/Linux, na raiz do repositório.
+Rode a partir do WSL/Linux, na raiz do repositório. O MySQL sobe aqui, já com os pedidos do
+`kentocafe_banco_v8.sql`, por isso este passo vem **antes** da carga do data lake: quando a
+carga rodar, o job gold já encontra o banco pronto.
 
 1. **Gerar o inventário** a partir dos outputs do Terraform:
 
    ```bash
-   terraform -chdir=terraform output -json | python3 ansible/gen_inventory.py > ansible/inventories/production.ini
+   python3 ansible/gen_inventory.py -o ansible/inventories/production.ini
    ```
 
-   No PowerShell também funciona (o script aceita a saída em UTF-16), trocando `python3` por `python`.
+   O script lê os outputs direto do `terraform/terraform.tfstate`, então não precisa do `terraform` instalado no WSL. No PowerShell também funciona, trocando `python3` por `python`. Use sempre o `-o`: redirecionar com `>` no PowerShell grava o arquivo em UTF-16, e o Ansible não consegue ler (`host range must be begin:end`).
 
 2. **Testar o SSH** (os hosts privados passam pelo front-a como bastion):
 
@@ -202,24 +213,16 @@ Rode a partir do WSL/Linux, na raiz do repositório.
    ./ansible/ping-front.sh && ./ansible/ping-back.sh && ./ansible/ping-db.sh && ./ansible/ping-messaging.sh
    ```
 
-3. **Definir as senhas** na mesma sessão do terminal:
+3. **Rodar os deploys nesta ordem**, no terminal com as [senhas](#3-definir-as-senhas) definidas
+   (cada script entra na própria pasta, então pode ser chamado da raiz):
 
    ```bash
-   export BACK_DB_PASSWORD='...'     # usuário "developer" do banco da app
-   export MONITOR_DB_PASSWORD='...'  # usuário "monitor" do schema de monitoramento
-   export RABBITMQ_PASS='...'        # RABBITMQ_USER é opcional (padrão: kento)
-   export GRAFANA_ADMIN_PASS='...'   # admin do Grafana; GRAFANA_ADMIN_USER é opcional (padrão: admin)
-   ```
-
-4. **Rodar os deploys nesta ordem** (cada script entra na própria pasta, então pode ser chamado da raiz):
-
-   ```bash
-   ./ansible/deploy-db.sh          # MySQL (volume EBS) + schema + CloudWatch Agent
+   ./ansible/deploy-db.sh          # MySQL (volume EBS) + schema com os pedidos + usuário grafana + CloudWatch Agent
    ./ansible/deploy-rabbitmq.sh    # RabbitMQ na instância de mensageria
    ./ansible/deploy-swarm.sh       # Docker + cluster Swarm (fronts e backends)
    ./ansible/deploy-stack.sh       # stack do front, back, Redis e monitoramento no Swarm
    ./ansible/verify-messaging.sh   # confere a conexão dos serviços com o RabbitMQ
-   ./ansible/deploy-grafana.sh     # Grafana (Docker) com o datasource do Athena
+   ./ansible/deploy-grafana.sh     # Grafana (Docker) com os datasources Athena e MySQL e as duas dashboards
    ```
 
    O **Redis** é o cache do backend. Ele sobe como serviço `redis` dentro do próprio stack
@@ -227,20 +230,62 @@ Rode a partir do WSL/Linux, na raiz do repositório.
    Ele não é publicado para fora do Swarm. Imagem e limite de memória ficam em
    `ansible/playbooks/roles/stack/defaults/main.yml` (`redis_image`, `redis_maxmemory`).
 
-5. **Acessar a aplicação** pelo DNS do ALB público:
+### 6. Carga inicial do data lake (bronze → silver → gold)
 
-   ```bash
-   terraform -chdir=terraform output -raw alb_public_dns
-   ```
+Os crons só disparam no horário agendado (o de feriados, só em janeiro). Para ter
+dados logo após subir tudo, invoque as lambdas uma vez:
 
-6. **Acessar o Grafana** (usuário `admin`, ou o `GRAFANA_ADMIN_USER`, com a senha do `GRAFANA_ADMIN_PASS`):
+```bash
+aws lambda invoke --function-name cafeteria-extrair-feriados  saida-feriados.json
+aws lambda invoke --function-name cafeteria-extrair-openmeteo saida-clima.json
+```
 
-   ```bash
-   terraform -chdir=terraform output -raw grafana_url
-   ```
+Daí em diante tudo roda sozinho:
 
-   O datasource do Athena já vem configurado (workgroup e database do data lake, credenciais
-   da LabRole pela instância).
+1. Cada execução grava um CSV na bronze, o que dispara o job do Glue correspondente (bronze → silver).
+2. Quando cada job da silver termina, o orquestrador roda o crawler do trusted e tenta iniciar o
+   job `cafeteria-tratar-gold`. O gold só sai quando as duas silvers que ele lê (`calendario` e
+   `clima_diario`) já existem; então, na prática, ele começa depois que o job de clima termina.
+3. O gold lê os pedidos do MySQL e grava `s3://<client>/gold/dashboard_gerencia/dashboard_gerencia.csv`,
+   que o Athena lê pela tabela `dashboard_gerencia` e o Grafana mostra na dashboard da gerência.
+
+Leva uns 5 minutos no total. Para acompanhar:
+
+```bash
+aws glue get-job-runs --job-name cafeteria-tratar-feriados --max-items 1 --query "JobRuns[0].[JobRunState,ErrorMessage]"
+aws glue get-job-runs --job-name cafeteria-tratar-clima    --max-items 1 --query "JobRuns[0].[JobRunState,ErrorMessage]"
+aws glue get-job-runs --job-name cafeteria-tratar-gold     --max-items 1 --query "JobRuns[0].[JobRunState,ErrorMessage]"
+aws logs tail /aws/lambda/cafeteria-orquestrar-pipeline --since 15m
+```
+
+Quando os jobs ficarem `SUCCEEDED`, os arquivos aparecem em `s3://<trusted>/silver/`, uma pasta por
+tabela: `clima_horario/`, `clima_diario/`, `feriados/` e `calendario/` (no Athena, cada tabela é uma
+pasta), e o gold em `s3://<client>/gold/dashboard_gerencia/`. Tudo fica consultável no Athena
+(workgroup `cafeteria-workgroup`, database `cafeteria_catalog`).
+
+Para acompanhar, refazer ou diagnosticar cada etapa, veja [Comandos do pipeline de dados (Glue)](#comandos-do-pipeline-de-dados-glue).
+
+### 7. Acessar a aplicação e o Grafana
+
+Aplicação, pelo DNS do ALB público:
+
+```bash
+terraform -chdir=terraform output -raw alb_public_dns
+```
+
+Grafana (usuário e senha do admin definidos no [passo 3](#3-definir-as-senhas)):
+
+```bash
+terraform -chdir=terraform output -raw grafana_url
+```
+
+Os dois datasources e as duas dashboards já vêm configurados, na pasta *Kento Cafe*. O
+`deploy-grafana.sh` baixa as dashboards da pasta `grafana/` do repo de dados:
+
+| Dashboard | Arquivo | Datasource |
+|---|---|---|
+| **Kento Café — Painel da Gerência (AWS)** | `dashboard_cliente_aws.json` | Athena (workgroup e database do data lake, credenciais da LabRole), tabela gold `dashboard_gerencia` preenchida no passo 6 |
+| **Kento Café — Monitoramento do Sistema** (administração) | `dashboard_administrador.json` | MySQL da aplicação, usuário `grafana` só leitura (`GRAFANA_DB_PASSWORD`) |
 
 ## Comandos do pipeline de dados (Glue)
 
@@ -263,6 +308,8 @@ Nos comandos abaixo, troque `<raw>` e `<trusted>` pelos nomes que aparecerem (ex
 | Disparo | lambda `cafeteria-orquestrar-pipeline` | Recebe o evento do S3 e inicia o job do Glue correspondente |
 | Tratamento | jobs `cafeteria-tratar-feriados` / `cafeteria-tratar-clima` | Bronze → silver: grava `<trusted>/silver/<tabela>/<tabela>_silver.csv` |
 | Catálogo | crawler `cafeteria-crawler-trusted` | Cria/atualiza as tabelas no `cafeteria_catalog` (iniciado pelo orquestrador quando um job termina) |
+| Gold | job `cafeteria-tratar-gold` | Silver + pedidos do MySQL → `<client>/gold/dashboard_gerencia/dashboard_gerencia.csv` (iniciado pelo orquestrador junto com o crawler, quando as silvers de calendário e clima diário existem) |
+| Dashboard | tabela `dashboard_gerencia` + Grafana | Tabela fixa do Athena (criada pelo Terraform, sem crawler) que a dashboard da gerência consulta |
 
 Tabelas da silver (uma pasta = uma tabela):
 
@@ -377,23 +424,35 @@ aws glue start-job-run --job-name cafeteria-tratar-clima
 Quando os dois jobs estiverem `SUCCEEDED` e o crawler `READY`, rode o crawler mais uma vez para
 garantir que as 4 tabelas estejam no catálogo. Tabelas cujos arquivos sumiram são removidas sozinhas do catálogo.
 
+### 7. Camada gold (Grafana)
+
+O gold roda sozinho depois da silver. Para rodar de novo na hora (ex.: antes de uma apresentação,
+para pegar os pedidos de ontem):
+
+```bash
+aws glue start-job-run --job-name cafeteria-tratar-gold
+aws glue get-job-runs --job-name cafeteria-tratar-gold --max-items 1 --query "JobRuns[0].[JobRunState,StartedOn,ErrorMessage]"
+```
+
+Leva 1 a 2 minutos (o job sobe dentro da VPC e instala o `pymysql`). Conferir o arquivo e a tabela:
+
+```bash
+aws s3 ls s3://<client>/gold/dashboard_gerencia/
+```
+
+```sql
+SELECT secao, rotulo, diferenca, margem FROM cafeteria_catalog.dashboard_gerencia ORDER BY CAST(ordem AS integer);
+```
+
+São cerca de 18 linhas. Todas as colunas são texto; as consultas da dashboard convertem com `TRY_CAST`.
+O cartão *Dados atualizados em*, no fim da dashboard, mostra quando o gold rodou.
+
 ## Ajustes comuns
 
 - **Mudar os horários das extrações:** altere `cron_extracao_clima` / `cron_extracao_feriados` no `terraform/terraform.tfvars` e rode `terraform -chdir=terraform apply`.
 - **Atualizar o código das lambdas ou dos jobs:** faça push no repo de dados e rode `terraform -chdir=terraform apply`. Ele baixa a versão de `dados_ref` (padrão `main`) e só atualiza o que mudou.
 - **Rodar um tratamento manualmente:** `aws glue start-job-run --job-name cafeteria-tratar-clima`.
-
-### Ambiente que já estava no ar (só adicionar Redis e Grafana)
-
-Se a infraestrutura já existia antes do Redis e do Grafana, não precisa refazer tudo:
-
-```bash
-terraform -chdir=terraform apply      # cria só a instância e o security group do Grafana
-terraform -chdir=terraform output -json | python3 ansible/gen_inventory.py > ansible/inventories/production.ini
-export BACK_DB_PASSWORD='...' GRAFANA_ADMIN_PASS='...'
-./ansible/deploy-stack.sh             # sobe o serviço redis e aplica a variável no back
-./ansible/deploy-grafana.sh
-```
+- **Trocar a senha do `developer`:** mude a `BACK_DB_PASSWORD`, rode `./ansible/deploy-db.sh` e `terraform -chdir=terraform apply` (este atualiza o job gold).
 
 ## Destruir
 
@@ -416,6 +475,11 @@ Os buckets (inclusive todas as versões dos objetos) são esvaziados e apagados 
 | Job do Glue não dispara depois da lambda | Veja os logs de `/aws/lambda/cafeteria-orquestrar-pipeline`. O evento só é gerado para `.csv` em `bronze/clima/` ou `bronze/feriados/` no bucket raw. |
 | Preview do Athena vazio (0 linhas) | A tabela aponta para um arquivo, não para uma pasta (ex.: `clima_diario_silver_csv`). Cada pasta da silver só pode ter um tipo de CSV. Apague o layout antigo e refaça a silver ([passo 6](#6-refazer-a-silver-do-zero)). |
 | `CrawlerRunningException` | O crawler já está rodando (provavelmente iniciado pelo orquestrador). Espere ficar `READY` e rode de novo se faltar tabela. |
+| `BACK_DB_PASSWORD vazia` no `terraform plan`/`apply` | A variável não está definida no terminal do Terraform. Veja [Definir as senhas](#3-definir-as-senhas). |
+| Job `tratar-gold` falha com `Can't connect to MySQL` / `Access denied` | A carga do data lake rodou antes do `deploy-db.sh` (siga a ordem do passo a passo) ou a `BACK_DB_PASSWORD` do `terraform apply` era diferente da do `deploy-db.sh`. Corrija, rode o apply se mudou a senha e rode o gold de novo ([Camada gold](#7-camada-gold-grafana)). |
+| Job `tratar-gold` falha com `Nenhum pedido encontrado no banco` | Ainda não há pedidos (só contam dias completos, até ontem). Rode de novo depois que a aplicação tiver pedidos. |
+| Gold não rodou (`Gold aguardando a silver` no log do orquestrador) | Falta a silver de clima ou de feriados. Rode o tratamento que faltou ([Rodar um job manualmente](#3-rodar-um-job-manualmente)); quando ele terminar, o gold sai sozinho. |
+| Dashboard da gerência vazia no Grafana | O gold ainda não terminou (veja o passo 6) ou falhou. Veja [Camada gold](#7-camada-gold-grafana). |
 | `Unknown options: ...` no `aws` | Dois comandos colados na mesma linha. Rode um por vez. |
 | `ConcurrentRunsExceededException` no log do orquestrador | Já havia um run do job em andamento. Não é erro: o job seguinte lê toda a bronze e pega o arquivo. |
 | Ansible: `Permission denied (publickey)` | Confira se `~/.ssh/meupardechaves.pem` existe no WSL/Linux com `chmod 400` e se `key_name` bate com o par usado nas instâncias. |

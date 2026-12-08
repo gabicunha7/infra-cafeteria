@@ -149,6 +149,14 @@ resource "aws_security_group" "db" {
   }
 
   ingress {
+    description     = "Banco de dados vindo do Grafana (dashboard de administracao, usuario so leitura)"
+    from_port       = var.db_port
+    to_port         = var.db_port
+    protocol        = "tcp"
+    security_groups = [aws_security_group.grafana.id]
+  }
+
+  ingress {
     description = "SSH (apenas da VPC)"
     from_port   = 22
     to_port     = 22

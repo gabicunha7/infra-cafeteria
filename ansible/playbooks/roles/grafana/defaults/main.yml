@@ -9,6 +9,35 @@ grafana_port: 3000
 # na EC2 pega as credenciais da LabRole pelo IMDS.
 grafana_plugins: grafana-athena-datasource
 
+# UIDs fixos dos datasources (athena-datasource.yml.j2 e mysql-datasource.yml.j2).
+# As dashboards exportadas usam ${DS_ATHENA} / ${DS_KENTOCAFE} no lugar do uid;
+# trocamos por estes na copia.
+grafana_athena_uid: athena-cafeteria
+grafana_mysql_uid: mysql-cafeteria
+
+# MySQL da aplicacao (dashboard de administracao): instancia "db" do inventario,
+# usuario so leitura criado pela role "db" (deploy-db.sh).
+grafana_mysql_host: "{{ hostvars[groups['db'][0]]['ansible_host'] }}:3306"
+grafana_mysql_database: cafeteria
+grafana_mysql_user: grafana
+grafana_mysql_password: "{{ lookup('env', 'GRAFANA_DB_PASSWORD') | default('', true) }}"
+
+# Dashboards baixadas do repo de dados (mesmo repo/branch dos scripts do Glue)
+# e provisionadas no Grafana. A da gerencia le a tabela gold dashboard_gerencia
+# (job tratar_gold do Glue, terraform/glue_gold.tf); a de administracao le o MySQL.
+# "entrada" e o ${...} que a dashboard exportada usa no lugar do datasource.
+grafana_dados_repo: santanalucasrod/Base-de-dados-Grupo-8
+grafana_dados_ref: main
+grafana_dashboards:
+  - arquivo: dashboard_cliente_aws.json
+    destino: gerencia_aws.json
+    entrada: DS_ATHENA
+    uid: "{{ grafana_athena_uid }}"
+  - arquivo: dashboard_administrador.json
+    destino: administrador.json
+    entrada: DS_KENTOCAFE
+    uid: "{{ grafana_mysql_uid }}"
+
 # Vem do inventario (gen_inventory.py, a partir dos outputs do terraform).
 # aws_region, athena_database, athena_workgroup, athena_output_location
 

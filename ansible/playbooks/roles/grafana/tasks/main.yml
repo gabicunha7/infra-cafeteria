@@ -7,6 +7,14 @@
       grafana_admin_pass esta vazio. Exporte GRAFANA_ADMIN_PASS antes de rodar
       o playbook (export GRAFANA_ADMIN_PASS='...') ou passe -e grafana_admin_pass=...
 
+- name: Garantir que a senha do usuario grafana do MySQL foi fornecida
+  ansible.builtin.assert:
+    that:
+      - grafana_mysql_password | length > 0
+    fail_msg: >-
+      grafana_mysql_password esta vazio. Exporte GRAFANA_DB_PASSWORD (a mesma
+      usada no deploy-db.sh) antes de rodar o playbook.
+
 - name: Garantir que as variaveis do Athena vieram do inventario
   ansible.builtin.assert:
     that:
@@ -26,6 +34,8 @@
   loop:
     - "{{ grafana_remote_dir }}"
     - "{{ grafana_remote_dir }}/provisioning/datasources"
+    - "{{ grafana_remote_dir }}/provisioning/dashboards"
+    - "{{ grafana_remote_dir }}/dashboards"
 
 - name: Gerar o docker-compose.yml do Grafana
   ansible.builtin.template:
@@ -40,13 +50,57 @@
     mode: "0644"
   register: grafana_datasource
 
-- name: Gerar o .env com as credenciais do admin (legivel so pelo root)
+- name: Provisionar o datasource MySQL (dashboard de administracao)
+  ansible.builtin.template:
+    src: mysql-datasource.yml.j2
+    dest: "{{ grafana_remote_dir }}/provisioning/datasources/mysql.yml"
+    mode: "0644"
+  register: grafana_datasource_mysql
+
+- name: Provisionar a pasta de dashboards
+  ansible.builtin.template:
+    src: dashboards-provider.yml.j2
+    dest: "{{ grafana_remote_dir }}/provisioning/dashboards/kento-cafe.yml"
+    mode: "0644"
+
+# Baixa com curl no proprio host (como a role "db" faz com o .sql): o modulo
+# uri/get_url do Ansible 2.13 quebra com o Python novo do Ubuntu
+# ("'CustomHTTPSConnection' object has no attribute 'cert_file'").
+# A dashboard exportada referencia o datasource como ${DS_...} (input de
+# import); no provisionamento por arquivo nao ha import, entao o sed fixa o uid.
+- name: Baixar as dashboards do repo de dados (apontando para o datasource certo)
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail &&
+      curl -fsSL https://raw.githubusercontent.com/{{ grafana_dados_repo }}/{{ grafana_dados_ref }}/grafana/{{ item.arquivo }}
+      | sed 's/${ {{- item.entrada -}} }/{{ item.uid }}/g'
+      > /tmp/grafana-{{ item.destino }}
+    executable: /bin/bash
+  loop: "{{ grafana_dashboards }}"
+  loop_control:
+    label: "{{ item.arquivo }}"
+  changed_when: false
+
+# copy com remote_src so marca "changed" quando a dashboard mudou de fato.
+- name: Instalar as dashboards na pasta provisionada
+  ansible.builtin.copy:
+    src: "/tmp/grafana-{{ item.destino }}"
+    dest: "{{ grafana_remote_dir }}/dashboards/{{ item.destino }}"
+    remote_src: true
+    mode: "0644"
+  loop: "{{ grafana_dashboards }}"
+  loop_control:
+    label: "{{ item.destino }}"
+
+- name: Gerar o .env com as credenciais (legivel so pelo root)
   ansible.builtin.copy:
     dest: "{{ grafana_remote_dir }}/.env"
     mode: "0600"
     content: |
       GF_SECURITY_ADMIN_USER={{ grafana_admin_user }}
       GF_SECURITY_ADMIN_PASSWORD={{ grafana_admin_pass }}
+      GRAFANA_DB_PASSWORD={{ grafana_mysql_password }}
+  register: grafana_env
   no_log: true
 
 - name: Subir o Grafana
@@ -54,7 +108,7 @@
     project_src: "{{ grafana_remote_dir }}"
     project_name: grafana
     state: present
-    recreate: "{{ 'always' if grafana_datasource.changed else 'auto' }}"
+    recreate: "{{ 'always' if (grafana_datasource.changed or grafana_datasource_mysql.changed or grafana_env.changed) else 'auto' }}"
 
 - name: Aguardar o Grafana responder em /api/health
   ansible.builtin.uri:
