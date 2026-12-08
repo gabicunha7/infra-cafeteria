@@ -1,0 +1,17 @@
+apiVersion: 1
+
+# Dashboard de administracao: MySQL da aplicacao, usuario so leitura.
+# A senha vem do .env do container (GRAFANA_DB_PASSWORD); o Grafana expande
+# $VAR nos arquivos de provisionamento, entao ela nao fica escrita aqui.
+datasources:
+  - name: MySQL Kento Cafe
+    uid: {{ grafana_mysql_uid }}
+    type: mysql
+    editable: true
+    url: {{ grafana_mysql_host }}
+    user: {{ grafana_mysql_user }}
+    jsonData:
+      database: {{ grafana_mysql_database }}
+      timezone: "-03:00"
+    secureJsonData:
+      password: $GRAFANA_DB_PASSWORD

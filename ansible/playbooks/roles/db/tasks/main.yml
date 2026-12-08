@@ -217,3 +217,38 @@
       FLUSH PRIVILEGES;
   changed_when: true
   no_log: true
+
+# ---------------------------------------------------------------------------
+# Usuario so leitura do Grafana (dashboard de administracao). Mesmo que o
+# grafana/mysql_grafana.sql do repo de dados faz, com a senha vinda do ambiente,
+# mais o indice que as consultas por periodo da dashboard usam.
+# ---------------------------------------------------------------------------
+- name: Garantir que a senha do usuario do Grafana no MySQL foi fornecida
+  ansible.builtin.assert:
+    that:
+      - grafana_db_password | length > 0
+    fail_msg: >-
+      grafana_db_password esta vazio. Exporte GRAFANA_DB_PASSWORD antes de
+      rodar o playbook ou passe -e grafana_db_password=...
+
+- name: Criar usuario so leitura do Grafana no schema da aplicacao (idempotente)
+  ansible.builtin.command:
+    cmd: mysql -u root
+    stdin: |
+      CREATE USER IF NOT EXISTS '{{ grafana_db_user }}'@'%' IDENTIFIED BY '{{ grafana_db_password }}';
+      ALTER USER '{{ grafana_db_user }}'@'%' IDENTIFIED BY '{{ grafana_db_password }}';
+      GRANT SELECT ON `{{ app_db_name }}`.* TO '{{ grafana_db_user }}'@'%';
+      FLUSH PRIVILEGES;
+  changed_when: true
+  no_log: true
+
+- name: Criar o indice de pedidos por data usado pela dashboard de administracao
+  ansible.builtin.command:
+    cmd: mysql -u root {{ app_db_name }}
+    stdin: |
+      SET @existe := (SELECT COUNT(*) FROM information_schema.statistics
+                      WHERE table_schema = '{{ app_db_name }}' AND table_name = 'pedido'
+                        AND index_name = 'idx_pedido_dt_hr');
+      SET @sql := IF(@existe = 0, 'CREATE INDEX `idx_pedido_dt_hr` ON `pedido` (`dt_hr_pedido`)', 'DO 0');
+      PREPARE comando FROM @sql; EXECUTE comando; DEALLOCATE PREPARE comando;
+  changed_when: false
