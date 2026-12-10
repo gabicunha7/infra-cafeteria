@@ -1,8 +1,5 @@
 services:
   rabbitmq:
-    build:
-      context: .
-      dockerfile: Dockerfile
     image: {{ rabbitmq_image }}
     container_name: {{ rabbitmq_container_name }}
     # hostname fixo: o RabbitMQ guarda os dados em /var/lib/rabbitmq/mnesia/rabbit@<hostname>;

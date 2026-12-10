@@ -1,19 +1,19 @@
 ---
-# Verifica se a mensageria (RabbitMQ + app monitoramento) esta funcionando.
+# Verifica se a mensageria (RabbitMQ + monitor de pedidos atrasados) esta funcionando.
 #
 # Uso (a partir de infra-cafeteria/ansible):
 #   export RABBITMQ_PASS='...'
 #   ./verify-messaging.sh                        # checagens rapidas
 #   ./verify-messaging.sh -e verify_e2e=true     # + teste de ponta a ponta
 #
-# O teste de ponta a ponta publica um pedido de teste e espera o alerta de
-# atraso chegar. Com os prazos padrao (PT5M + PT2M/item) isso leva ~9 min; para
-# acelerar, faca antes o deploy do stack com prazos curtos:
-#   ./deploy-stack.sh -e monitoramento_prazo_base=PT20S -e monitoramento_prazo_por_item=PT5S
-# ATENCAO: o teste cria um registro de teste (pedidoId 9xxxxx) no banco do monitoramento.
+# O teste de ponta a ponta publica um pedido.criado de teste (pedidoId 9xxxxx) e
+# espera o alerta pedido.atrasado chegar. O tempo depende dos prazos do stack:
+# com monitoramento_prazo_base=PT20S e monitoramento_prazo_por_item=PT10S, o pedido
+# de teste (2 unidades) atrasa em ~40 s (+ ate 15 s do scheduler).
+# ATENCAO: o teste cria um registro de teste no banco do monitoramento.
 
 # ---------------------------------------------------------------- 1) Broker
-- name: "1/3 - RabbitMQ (broker, plugin, topologia e consumidores)"
+- name: "1/3 - RabbitMQ (broker, topologia, consumidores e DLQs)"
   hosts: messaging
   become: true
   gather_facts: true
@@ -25,21 +25,19 @@
     mgmt_url: "http://127.0.0.1:15672"
 
     expected_queues:
-      - monitoramento.pedido-criado
-      - monitoramento.status-alterado
-      - monitoramento.alertas
-      - monitoramento.pedido-criado.dlq
-      - monitoramento.status-alterado.dlq
-      - monitoramento.alertas.dlq
-    consumer_queues:      # filas que o app consome (precisam de >= 1 consumidor)
-      - monitoramento.pedido-criado
-      - monitoramento.status-alterado
-      - monitoramento.alertas
+      - monitor.pedidos.eventos
+      - monitor.pedidos.eventos.dlq
+      - backend.pedidos.atrasados
+      - backend.pedidos.atrasados.dlq
+    consumer_queues:      # filas consumidas pelos apps (precisam de >= 1 consumidor)
+      - monitor.pedidos.eventos
+      - backend.pedidos.atrasados
+    dlq_queues:           # precisam estar vazias
+      - monitor.pedidos.eventos.dlq
+      - backend.pedidos.atrasados.dlq
     expected_exchanges:
-      - pedido.events
-      - monitoramento.events
-      - monitoramento.delayed
-      - monitoramento.dlx
+      - cafeteria.pedidos
+      - cafeteria.pedidos.dlx
 
     # --- teste de ponta a ponta (desligado por padrao) ---
     verify_e2e: false
@@ -48,11 +46,15 @@
     verify_test_queue: teste-atrasado
     verify_pedido_id: "{{ 900000 + (ansible_date_time.epoch | int % 90000) }}"
     verify_event:
+      eventId: "{{ (verify_pedido_id | string) | to_uuid }}"
+      tipo: PEDIDO_CRIADO
+      ocorridoEm: "{{ ansible_date_time.iso8601 }}"
       pedidoId: "{{ verify_pedido_id | int }}"
       nomeCliente: "Teste Ansible"
+      dtHrPedido: "{{ ansible_date_time.iso8601 }}"
+      dtHrPronto: null
       quantidadeItens: 2
-      funcionarioId: 1
-      criadoEm: "{{ ansible_date_time.iso8601 }}"
+      totalUnidades: 2
 
   tasks:
     - name: Container do RabbitMQ esta saudavel
@@ -67,14 +69,8 @@
       changed_when: false
       failed_when: false
 
-    - name: Plugin de delayed message habilitado
-      ansible.builtin.command: "docker exec {{ rabbitmq_container }} rabbitmq-plugins list -e -m"
-      register: plugins
-      changed_when: false
-      failed_when: false
-
-    - name: Listar filas (nome e consumidores)
-      ansible.builtin.command: "docker exec {{ rabbitmq_container }} rabbitmqctl -q list_queues name consumers --formatter json"
+    - name: Listar filas (nome, consumidores e mensagens)
+      ansible.builtin.command: "docker exec {{ rabbitmq_container }} rabbitmqctl -q list_queues name consumers messages --formatter json"
       register: queues_raw
       changed_when: false
       failed_when: false
@@ -95,7 +91,8 @@
         missing_queues: "{{ expected_queues | difference(queues | map(attribute='name') | list) }}"
         missing_exchanges: "{{ expected_exchanges | difference(exchanges | map(attribute='name') | list) }}"
         queues_without_consumer: "{{ queues | selectattr('name', 'in', consumer_queues) | selectattr('consumers', 'lt', 1) | map(attribute='name') | list }}"
-        delayed_ok: "{{ exchanges | selectattr('name', 'equalto', 'monitoramento.delayed') | selectattr('type', 'equalto', 'x-delayed-message') | list | length == 1 }}"
+        dlqs_with_messages: "{{ queues | selectattr('name', 'in', dlq_queues) | selectattr('messages', 'gt', 0) | map(attribute='name') | list }}"
+        topic_ok: "{{ exchanges | selectattr('name', 'equalto', 'cafeteria.pedidos') | selectattr('type', 'equalto', 'topic') | list | length == 1 }}"
 
     - name: Resumo do broker
       ansible.builtin.debug:
@@ -106,22 +103,24 @@
           - "filas ausentes: {{ missing_queues }}"
           - "exchanges ausentes: {{ missing_exchanges }}"
           - "filas sem consumidor: {{ queues_without_consumer }}"
+          - "DLQs com mensagens: {{ dlqs_with_messages }}"
 
     - name: Validar broker
       ansible.builtin.assert:
         that:
           - health.stdout == 'healthy'
           - running.rc == 0
-          - "'rabbitmq_delayed_message_exchange' in plugins.stdout"
           - missing_exchanges | length == 0
-          - delayed_ok | bool
+          - topic_ok | bool
           - missing_queues | length == 0
           - queues_without_consumer | length == 0
-        success_msg: "RabbitMQ OK: saudavel, plugin ativo, topologia criada e app consumindo as filas."
+          - dlqs_with_messages | length == 0
+        success_msg: "RabbitMQ OK: saudavel, topologia criada, back e monitor consumindo e DLQs vazias."
         fail_msg: >-
-          Falha no broker. Se faltam filas/exchanges ou consumidores, o app
-          monitoramento nao conectou (veja o passo 2/3 e a RABBITMQ_PASS);
-          a topologia e' criada pelo app quando ele sobe.
+          Falha no broker. Se faltam filas/exchanges ou consumidores, o back ou o
+          monitor nao conectou (veja o passo 2/3 e a RABBITMQ_PASS); a topologia
+          e' criada pelos apps quando sobem. Mensagens em DLQ = erro ao processar
+          (veja os logs do servico).
 
     # ------------------------------------------------ ponta a ponta (opcional)
     - name: Teste de ponta a ponta (pedido.criado -> alerta pedido.atrasado)
@@ -145,7 +144,7 @@
           changed_when: true
           no_log: true
 
-        - name: Ligar a fila temporaria em monitoramento.events (pedido.atrasado)
+        - name: Ligar a fila temporaria em cafeteria.pedidos (pedido.atrasado)
           ansible.builtin.command:
             argv:
               - curl
@@ -157,13 +156,13 @@
               - "content-type: application/json"
               - -X
               - POST
-              - "{{ mgmt_url }}/api/bindings/%2F/e/monitoramento.events/q/{{ verify_test_queue }}"
+              - "{{ mgmt_url }}/api/bindings/%2F/e/cafeteria.pedidos/q/{{ verify_test_queue }}"
               - -d
               - '{"routing_key": "pedido.atrasado"}'
           changed_when: true
           no_log: true
 
-        - name: Publicar pedido.criado em pedido.events
+        - name: Publicar pedido.criado em cafeteria.pedidos
           ansible.builtin.command:
             argv:
               - curl
@@ -175,17 +174,17 @@
               - "content-type: application/json"
               - -X
               - POST
-              - "{{ mgmt_url }}/api/exchanges/%2F/pedido.events/publish"
+              - "{{ mgmt_url }}/api/exchanges/%2F/cafeteria.pedidos/publish"
               - -d
               - "{{ {'properties': {'content_type': 'application/json'}, 'routing_key': 'pedido.criado', 'payload': verify_event | to_json, 'payload_encoding': 'string'} | to_json }}"
           register: publish
           changed_when: true
           no_log: true
 
-        - name: A mensagem foi roteada para a fila do app?
+        - name: A mensagem foi roteada para a fila do monitor?
           ansible.builtin.assert:
             that: (publish.stdout | from_json).routed
-            fail_msg: "pedido.criado nao foi roteado (binding pedido.events -> monitoramento.pedido-criado ausente)."
+            fail_msg: "pedido.criado nao foi roteado (binding cafeteria.pedidos -> monitor.pedidos.eventos ausente)."
 
         - name: "Aguardar o alerta de atraso (ate {{ verify_wait_retries * verify_wait_delay }}s)"
           ansible.builtin.command:
@@ -231,14 +230,14 @@
           failed_when: false
           no_log: true
 
-# ------------------------------------------------------------------- 2) App
-- name: "2/3 - App monitoramento (servico no swarm)"
+# ------------------------------------------------------------------- 2) Apps
+- name: "2/3 - Apps no swarm (back e monitoramento)"
   hosts: front[0]
   become: true
   gather_facts: false
 
   tasks:
-    - name: Replicas do servico monitoramento
+    - name: Replicas dos servicos do stack
       ansible.builtin.command: "docker stack services cafeteria --format '{% raw %}{{.Name}} {{.Replicas}}{% endraw %}'"
       register: services
       changed_when: false
@@ -251,21 +250,31 @@
       changed_when: false
       failed_when: false
 
-    - name: Validar o app
+    - name: Ultimos logs do back
+      ansible.builtin.shell: "docker service logs cafeteria_back --tail 300 2>&1"
+      args:
+        executable: /bin/bash
+      register: back_logs
+      changed_when: false
+      failed_when: false
+
+    - name: Validar os apps
       ansible.builtin.assert:
         that:
           - "'cafeteria_monitoramento 1/1' in services.stdout"
-          - "'Started MonitoramentoApplication' in app_logs.stdout"
+          - "app_logs.stdout is search('Started \\w+ in [0-9.]+ seconds')"
           - "'ACCESS_REFUSED' not in app_logs.stdout"
           - "'Connection refused' not in app_logs.stdout"
-        success_msg: "App OK: 1/1 replica, iniciou e sem erro de conexao com o RabbitMQ."
+          - "back_logs.stdout is search('Started \\w+ in [0-9.]+ seconds')"
+          - "'ACCESS_REFUSED' not in back_logs.stdout"
+        success_msg: "Apps OK: monitoramento 1/1, back iniciado e sem erro de conexao com o RabbitMQ."
         fail_msg: >-
-          App com problema. Servicos: {{ services.stdout_lines }}.
+          Algum app com problema. Servicos: {{ services.stdout_lines }}.
           ACCESS_REFUSED = senha do RabbitMQ diferente entre o broker e o stack;
-          Connection refused = IP/porta do broker ou security group.
+          Connection refused = IP/porta do broker, do banco ou security group.
 
 # ------------------------------------------------------------------- 3) Banco
-- name: "3/3 - Banco do monitoramento (migrations do Flyway)"
+- name: "3/3 - Bancos (tabela do monitor e colunas de atraso no pedido)"
   hosts: db
   become: true
   gather_facts: false
@@ -276,10 +285,21 @@
       register: tabelas
       changed_when: false
 
-    - name: Validar que o Flyway criou as tabelas
+    - name: Listar as colunas de atraso da tabela pedido
+      ansible.builtin.command: >-
+        mysql -u root -N -e "SELECT COLUMN_NAME FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA='cafeteria' AND TABLE_NAME='pedido'
+        AND COLUMN_NAME IN ('atrasado','dt_hr_atraso')"
+      register: colunas
+      changed_when: false
+
+    - name: Validar os bancos
       ansible.builtin.assert:
         that:
-          - "'flyway_schema_history' in tabelas.stdout"
-          - tabelas.stdout_lines | length > 1
-        success_msg: "Banco OK: tabelas {{ tabelas.stdout_lines }}"
-        fail_msg: "O schema monitoramento_pedidos nao tem as tabelas do app (o app nunca conectou no banco?)."
+          - "'pedido_monitorado' in tabelas.stdout"
+          - colunas.stdout_lines | length == 2
+        success_msg: "Bancos OK: monitor com {{ tabelas.stdout_lines }} e pedido com {{ colunas.stdout_lines }}"
+        fail_msg: >-
+          Se falta pedido_monitorado, o monitor nunca conectou no banco (a tabela e' criada
+          por ele ao subir). Se faltam colunas em cafeteria.pedido, o .sql importado nao
+          tem atrasado/dt_hr_atraso (veja o .sql na main do back).

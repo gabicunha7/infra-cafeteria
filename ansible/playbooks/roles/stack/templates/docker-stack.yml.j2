@@ -40,6 +40,10 @@ services:
       # abaixo, resolvido pelo DNS da rede overlay do swarm.
       SPRING_DATA_REDIS_HOST: "redis"
       SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_RABBITMQ_HOST: "{{ hostvars[groups['messaging'][0]]['ansible_host'] }}"
+      SPRING_RABBITMQ_PORT: "5672"
+      SPRING_RABBITMQ_USERNAME: "{{ monitoramento_rabbitmq_user }}"
+      SPRING_RABBITMQ_PASSWORD: "{{ monitoramento_rabbitmq_pass }}"
     ports:
       - target: 8080
         published: 8080

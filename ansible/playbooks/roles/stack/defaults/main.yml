@@ -58,5 +58,5 @@ monitoramento_rabbitmq_user: "{{ lookup('env', 'RABBITMQ_USER') | default('kento
 monitoramento_rabbitmq_pass: "{{ lookup('env', 'RABBITMQ_PASS') | default('', true) }}"
 
 # Prazos do alerta de pedido atrasado (ISO-8601)
-monitoramento_prazo_base: PT5M
-monitoramento_prazo_por_item: PT2M
+monitoramento_prazo_base: PT10S
+monitoramento_prazo_por_item: PT5S
