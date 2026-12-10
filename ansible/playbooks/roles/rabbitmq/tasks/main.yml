@@ -17,11 +17,13 @@
     state: directory
     mode: "0750"
 
-# curl em vez de get_url: mesmo motivo da role "db" (bug do modulo em Python 3.12).
-- name: Baixar o Dockerfile do RabbitMQ do repo (rabbitmq:4.1-management + plugin de delayed message)
-  ansible.builtin.command:
-    cmd: "curl -fsSL {{ rabbitmq_dockerfile_url }} -o {{ rabbitmq_remote_dir }}/Dockerfile"
-  changed_when: true
+# O repo kento-cafe-notifications nao tem Dockerfile de RabbitMQ (o da raiz e o
+# build do app Java), entao o Dockerfile do broker e gerado aqui.
+- name: Gerar o Dockerfile do RabbitMQ (rabbitmq:4.1-management + plugin de delayed message)
+  ansible.builtin.template:
+    src: Dockerfile.j2
+    dest: "{{ rabbitmq_remote_dir }}/Dockerfile"
+    mode: "0644"
 
 - name: Gerar o docker-compose.yml (apenas o servico rabbitmq)
   ansible.builtin.template:

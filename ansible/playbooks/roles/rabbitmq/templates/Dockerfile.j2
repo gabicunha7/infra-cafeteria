@@ -1,0 +1,8 @@
+# RabbitMQ usado pelo kento-cafe-notifications: management + plugin
+# rabbitmq_delayed_message_exchange (agendamento dos alertas de pedido atrasado).
+# Fica neste repo porque o repo do microsservico so tem o Dockerfile do app Java.
+FROM rabbitmq:{{ rabbitmq_base_tag }}
+
+ADD https://github.com/rabbitmq/rabbitmq-delayed-message-exchange/releases/download/v{{ rabbitmq_delayed_plugin_version }}/rabbitmq_delayed_message_exchange-{{ rabbitmq_delayed_plugin_version }}.ez /opt/rabbitmq/plugins/
+RUN chmod 644 /opt/rabbitmq/plugins/rabbitmq_delayed_message_exchange-{{ rabbitmq_delayed_plugin_version }}.ez \
+ && rabbitmq-plugins enable --offline rabbitmq_management rabbitmq_delayed_message_exchange

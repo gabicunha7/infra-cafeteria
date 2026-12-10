@@ -1,10 +1,10 @@
 ---
-# Repo do microsservico de notificacoes: de la vem o Dockerfile do RabbitMQ
-# (rabbitmq:4.1-management + plugin rabbitmq_delayed_message_exchange, que o
-# servico usa para agendar os alertas de pedido atrasado).
-rabbitmq_repo_raw_base: "https://raw.githubusercontent.com/GuiTrevizSPTech/kento-cafe-notifications"
-rabbitmq_repo_ref: main
-rabbitmq_dockerfile_url: "{{ rabbitmq_repo_raw_base }}/{{ rabbitmq_repo_ref }}/rabbitmq/Dockerfile"
+# Imagem do RabbitMQ (Dockerfile gerado por templates/Dockerfile.j2):
+# rabbitmq:4.1-management + plugin rabbitmq_delayed_message_exchange, que o
+# kento-cafe-notifications usa para agendar os alertas de pedido atrasado.
+# A versao do plugin precisa acompanhar a serie do RabbitMQ (4.1.x).
+rabbitmq_base_tag: "4.1-management"
+rabbitmq_delayed_plugin_version: "4.1.0"
 
 rabbitmq_remote_dir: /opt/rabbitmq
 rabbitmq_container_name: rabbitmq
