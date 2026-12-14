@@ -17,12 +17,6 @@
     state: directory
     mode: "0750"
 
-# curl em vez de get_url: mesmo motivo da role "db" (bug do modulo em Python 3.12).
-- name: Baixar o Dockerfile do RabbitMQ do repo (rabbitmq:4.1-management + plugin de delayed message)
-  ansible.builtin.command:
-    cmd: "curl -fsSL {{ rabbitmq_dockerfile_url }} -o {{ rabbitmq_remote_dir }}/Dockerfile"
-  changed_when: true
-
 - name: Gerar o docker-compose.yml (apenas o servico rabbitmq)
   ansible.builtin.template:
     src: docker-compose.yml.j2
@@ -38,7 +32,7 @@
       RABBITMQ_PASS={{ rabbitmq_pass }}
   no_log: true
 
-- name: Build da imagem e subida do RabbitMQ
+- name: Subir o RabbitMQ (baixa a imagem oficial)
   community.docker.docker_compose_v2:
     project_src: "{{ rabbitmq_remote_dir }}"
     project_name: rabbitmq
@@ -57,9 +51,3 @@
   ansible.builtin.wait_for:
     port: "{{ rabbitmq_amqp_port }}"
     timeout: 60
-
-- name: Conferir que o plugin rabbitmq_delayed_message_exchange esta habilitado
-  ansible.builtin.command: "docker exec {{ rabbitmq_container_name }} rabbitmq-plugins list -e -m"
-  register: rabbitmq_plugins
-  changed_when: false
-  failed_when: "'rabbitmq_delayed_message_exchange' not in rabbitmq_plugins.stdout"

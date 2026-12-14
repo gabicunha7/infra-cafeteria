@@ -5,6 +5,7 @@
 #   S3 ObjectCreated   -> lambda orquestrar-pipeline -> glue:StartJobRun
 #   job tratar_*       -> grava CSVs em trusted/silver/<fonte>/
 #   Glue SUCCEEDED     -> lambda orquestrar-pipeline -> crawler do trusted (Athena)
+#                                                     + job tratar_gold (glue_gold.tf)
 #
 # Os scripts de tratamento (tratar_*.py) vem do mesmo repo de dados das lambdas
 # (var.dados_repo / var.dados_ref) e ja tem o modo Glue (--BUCKET_RAW / --BUCKET_TRUSTED).
@@ -137,6 +138,9 @@ resource "aws_lambda_function" "orquestrar_pipeline" {
     variables = {
       JOBS_POR_PREFIXO = jsonencode({ for k, j in local.glue_jobs : j.prefixo => aws_glue_job.tratamento[k].name })
       CRAWLER_TRUSTED  = aws_glue_crawler.data_lake["trusted"].name
+      JOB_GOLD         = aws_glue_job.gold.name
+      BUCKET_TRUSTED   = terraform_data.s3_bucket["trusted"].output.name
+      GOLD_ENTRADAS    = jsonencode(local.gold_entradas)
     }
   }
 

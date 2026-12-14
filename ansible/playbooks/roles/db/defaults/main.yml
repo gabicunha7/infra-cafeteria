@@ -24,3 +24,8 @@ app_db_password: "{{ lookup('env', 'BACK_DB_PASSWORD') | default('', true) }}"
 monitoramento_db_name: monitoramento_pedidos
 monitoramento_db_user: monitor
 monitoramento_db_password: "{{ lookup('env', 'MONITOR_DB_PASSWORD') | default('', true) }}"
+
+# Usuario so leitura do Grafana (dashboard de administracao) no schema "cafeteria".
+# A senha NAO fica no repo: exporte GRAFANA_DB_PASSWORD (a mesma do deploy-grafana.sh).
+grafana_db_user: grafana
+grafana_db_password: "{{ lookup('env', 'GRAFANA_DB_PASSWORD') | default('', true) }}"

@@ -10,7 +10,7 @@ o swarm nunca deve anunciar/discar o IP publico.
 
 Uso:
   cd infra-cafeteria/terraform
-  terraform output -json | python3 ../ansible/gen_inventory.py > ../ansible/inventories/production.ini
+  terraform output -json | python3 ../ansible/gen_inventory.py -o ../ansible/inventories/production.ini
 """
 
 import json
@@ -34,7 +34,25 @@ def carregar_json_stdin():
     return json.loads(texto)
 
 
-data = carregar_json_stdin()
+def carregar_outputs_do_state():
+    """Sem nada no stdin: le os outputs direto do terraform/terraform.tfstate.
+
+    Mesmo formato do "terraform output -json" ({nome: {"value": ...}}), entao
+    funciona no WSL mesmo quando o terraform so esta instalado no Windows.
+    """
+    import os
+    state = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "terraform", "terraform.tfstate")
+    with open(state, encoding="utf-8") as f:
+        outputs = json.load(f).get("outputs", {})
+    if not outputs:
+        sys.exit(f"[gen_inventory] ERRO: {state} nao tem outputs. Rode o terraform apply primeiro.")
+    print(f"[gen_inventory] lendo os outputs de {os.path.normpath(state)}", file=sys.stderr)
+    return outputs
+
+
+# Com o output do terraform no stdin (pipe), usa ele; rodando direto no
+# terminal (stdin interativo), le o state em vez de ficar esperando entrada.
+data = carregar_outputs_do_state() if sys.stdin.isatty() else carregar_json_stdin()
 
 
 def val(key, required=True):
@@ -185,4 +203,11 @@ ansible_ssh_common_args='-o StrictHostKeyChecking=no -o ConnectTimeout=10'
 ansible_ssh_common_args='-o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ProxyCommand="{proxy_command}"'
 """
 
-print(out.strip())
+# Com -o <arquivo> o proprio script grava em UTF-8. Redirecionar com ">" no
+# PowerShell grava em UTF-16, que o Ansible nao le ("host range must be begin:end").
+if len(sys.argv) == 3 and sys.argv[1] in ("-o", "--output"):
+    with open(sys.argv[2], "w", encoding="utf-8", newline="\n") as f:
+        f.write(out.strip() + "\n")
+    print(f"[gen_inventory] inventario gravado em {sys.argv[2]}", file=sys.stderr)
+else:
+    print(out.strip())

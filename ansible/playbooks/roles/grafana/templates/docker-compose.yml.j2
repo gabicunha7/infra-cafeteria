@@ -16,6 +16,7 @@ services:
     volumes:
       - grafana_data:/var/lib/grafana
       - ./provisioning:/etc/grafana/provisioning
+      - ./dashboards:/etc/grafana/dashboards:ro
 
 volumes:
   grafana_data:
